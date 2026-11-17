@@ -1,12 +1,35 @@
 # Игла в стоге — заметки для разработки
 
-3D-игра для Android (поиск игл в стоге сена). Чистый HTML5 + Three.js r169 (лежит локально в `www/vendor`), без сборщика.
+3D-игра для Android: игрок ходит по полю, разбирает огромный стог по соломинке, ищет иглы,
+переплавляет их в котле, выплавляет зажигалку и сжигает стог. Чистый HTML5 + Three.js r169
+(лежит локально в `www/vendor`, работает офлайн), без сборщика. APK — через Capacitor.
 
-- Запуск локально: `cd www && python3 -m http.server 8765`, открыть http://localhost:8765
-- Тест в эмуляции телефона: Playwright, `devices['Pixel 7']`, chromium с `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`.
-  В консоли доступен `window.__game` (admin(...), toolPressed(...), stack, needles, machine, conveyor, camera).
-- Структура: `www/js/config.js` (баланс, редкости, улучшения), `state.js` (сохранение в localStorage),
-  `haystack.js` (InstancedMesh, колонки с гравитацией), `needles.js`, `conveyor.js`, `machine.js` («Сеноед-3000»),
-  `input.js` (камера/тапы), `ui.js` (HUD, магазин, коллекция, админ-меню), `main.js` (цикл и логика).
-- Оптимизация: один draw call на стог, выбор пучков через тест луч-сфера, без теней, адаптивный pixelRatio.
-- План: обёртка в APK через Capacitor + GitHub Actions.
+## Запуск и проверка
+- Локально: `cd www && python3 -m http.server 8765` → http://localhost:8765 (на ПК: WASD + мышь).
+- Тест в эмуляции телефона: Playwright, `devices['Pixel 7']`, chromium с
+  `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`.
+  В консоли: `window.__game` (admin('money100k'|'collect'|'burn'|...), toolPressed, buildStart/buildConfirm,
+  stack, needles, buildings, player) и `window.__controls`.
+- Джойстик: касание в левых 45% экрана ниже 40% высоты. В Playwright касания — через CDP
+  `Input.dispatchTouchEvent`. Кнопку `#hint` кликать с `{force:true}` (анимация).
+- APK собирает GitHub Actions (`.github/workflows/android.yml`) при каждом пуше → артефакт и pre-release
+  `apk-dev` / `apk-latest`. Локально Android SDK недоступен (dl.google.com закрыт прокси).
+
+## Структура `www/js`
+- `config.js` — баланс: редкости игл, инструменты, постройки, улучшения, размеры стога.
+- `state.js` — состояние и сохранение (localStorage, ключ `igla_save_v2`).
+- `haystack.js` — стог: колонки на сетке 0.5 м, пучки по 10 соломинок, гравитация, огонь.
+  Оптимизация: в InstancedMesh только видимые пучки (visCount ~1.7k из ~14k), выбор — луч-сфера.
+- `needles.js` — иглы внутри пучков; выпадают при разборе пучка; лучи сканера; дрон.
+- `player.js` — фермер, ходьба, подъём на стог (stepUp), авто-ходьба к цели.
+- `input.js` — джойстик, камера (свайп/щипок), тапы.
+- `buildings.js` — сетка 1×1 м: конвейеры (instanced, предметы едут по `dir`), скупка 2×2,
+  гараж «Сеноед-3000» с машиной (выгружает только на конвейер перед гаражом), котёл, сканер, призрак.
+- `ui.js` — HUD, панели (стройка, магазин, иглы, админ). `main.js` — цикл и логика.
+
+## Правила игры (договорённости с заказчиком)
+- Сено берётся нажатием, по соломинке; улучшение «Хват» — больше за раз.
+- Сеноед продаёт сено только если подключён к конвейеру, идущему в скупку.
+- Найденные иглы сравниваются автоматически; их надо переплавить в котле.
+  Все иглы стога переплавлены → зажигалка → поджечь стог → новый стог (больше игл).
+- Админ-меню (⚙️) временное — для тестов.

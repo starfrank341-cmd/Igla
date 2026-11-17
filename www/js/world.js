@@ -12,9 +12,9 @@ export function createWorld(canvas) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0x9fd4f2, 28, 60);
+  scene.fog = new THREE.Fog(0x9fd4f2, 45, 110);
 
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 120);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 160);
 
   // Освещение без теней (дёшево для мобилок): небо + солнце
   scene.add(new THREE.HemisphereLight(0xdff2ff, 0x6a8a3a, 1.6));
@@ -23,14 +23,14 @@ export function createWorld(canvas) {
   scene.add(sun);
 
   // Земля
-  const groundGeo = new THREE.CircleGeometry(60, 48);
+  const groundGeo = new THREE.CircleGeometry(120, 48);
   groundGeo.rotateX(-Math.PI / 2);
   const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0x6fae45 }));
   ground.name = 'ground';
   scene.add(ground);
 
   // Утоптанная площадка под стогом
-  const padGeo = new THREE.CircleGeometry(4.6, 32);
+  const padGeo = new THREE.CircleGeometry(11, 40);
   padGeo.rotateX(-Math.PI / 2);
   const pad = new THREE.Mesh(padGeo, new THREE.MeshLambertMaterial({ color: 0xa79a5a }));
   pad.position.y = 0.01;
@@ -47,14 +47,13 @@ function addGrass(scene) {
   const geo = new THREE.ConeGeometry(0.08, 0.35, 3);
   geo.translate(0, 0.17, 0);
   const mat = new THREE.MeshLambertMaterial({ color: 0x4f8f2f });
-  const count = 260;
+  const count = 500;
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   let i = 0;
   while (i < count) {
-    const a = Math.random() * Math.PI * 2, r = 5.5 + Math.random() * 20;
+    const a = Math.random() * Math.PI * 2, r = 11.5 + Math.random() * 34;
     p.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-    if (p.x > 4 && p.x < 14 && Math.abs(p.z) < 3) continue; // не на конвейере
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6);
     const k = 0.7 + Math.random() * 0.8;
     s.set(k, k, k);
@@ -66,7 +65,7 @@ function addGrass(scene) {
 }
 
 function addTrees(scene) {
-  const n = 22;
+  const n = 34;
   const trunkGeo = new THREE.CylinderGeometry(0.15, 0.22, 1.2, 6); trunkGeo.translate(0, 0.6, 0);
   const crownGeo = new THREE.ConeGeometry(1.1, 2.6, 7); crownGeo.translate(0, 2.4, 0);
   const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshLambertMaterial({ color: 0x6b4a2b }), n);
@@ -74,7 +73,7 @@ function addTrees(scene) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2 + Math.random() * 0.2;
-    const r = 22 + Math.random() * 10;
+    const r = 46 + Math.random() * 16;
     p.set(Math.cos(a) * r, 0, Math.sin(a) * r);
     const k = 0.8 + Math.random() * 0.8;
     s.set(k, k, k);
@@ -85,7 +84,7 @@ function addTrees(scene) {
 }
 
 function addFence(scene) {
-  const posts = 40, R = 17;
+  const posts = 90, R = 40;
   const geo = new THREE.BoxGeometry(0.15, 0.9, 0.15); geo.translate(0, 0.45, 0);
   const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x8a6a45 }), posts);
   const m = new THREE.Matrix4();
@@ -96,7 +95,7 @@ function addFence(scene) {
   }
   scene.add(mesh);
   // перекладина — тонкое кольцо
-  const railGeo = new THREE.TorusGeometry(R, 0.05, 4, 64);
+  const railGeo = new THREE.TorusGeometry(R, 0.05, 4, 128);
   railGeo.rotateX(Math.PI / 2);
   const rail = new THREE.Mesh(railGeo, new THREE.MeshLambertMaterial({ color: 0x8a6a45 }));
   rail.position.y = 0.7;

@@ -1,0 +1,6 @@
+{
+  "appId": "com.igla.haystack",
+  "appName": "Игла в стоге",
+  "webDir": "www",
+  "android": { "backgroundColor": "#9fd4f2" }
+}

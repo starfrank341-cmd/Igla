@@ -1,51 +1,72 @@
-// Игровые константы, редкости игл, инструменты и улучшения.
+// Игровые константы: редкости игл, инструменты, постройки, улучшения.
 
-export const GAME_VERSION = 1;
+export const GAME_VERSION = 2;
 
-// Редкости игл: шанс (вес), цена продажи, бонус к доходу (при качестве 100%)
+// Редкости игл. value — деньги при переплавке, melt — постоянный бонус к доходу за переплавку.
 export const RARITIES = [
-  { id: 0, name: 'Ржавая',      color: '#9a6b4f', hex: 0x9a6b4f, weight: 55,  value: 40,    bonus: 0.03 },
-  { id: 1, name: 'Стальная',    color: '#b8c4cc', hex: 0xb8c4cc, weight: 25,  value: 120,   bonus: 0.08 },
-  { id: 2, name: 'Серебряная',  color: '#e6eef5', hex: 0xe6eef5, weight: 12,  value: 450,   bonus: 0.18 },
-  { id: 3, name: 'Золотая',     color: '#ffcc33', hex: 0xffcc33, weight: 5.5, value: 1800,  bonus: 0.40 },
-  { id: 4, name: 'Алмазная',    color: '#5ff3ff', hex: 0x5ff3ff, weight: 2,   value: 7500,  bonus: 0.90 },
-  { id: 5, name: 'Космическая', color: '#d36bff', hex: 0xd36bff, weight: 0.5, value: 40000, bonus: 2.50 },
+  { id: 0, name: 'Ржавая',      color: '#9a6b4f', hex: 0x9a6b4f, weight: 55,  value: 60,    melt: 0.01 },
+  { id: 1, name: 'Стальная',    color: '#b8c4cc', hex: 0xb8c4cc, weight: 25,  value: 180,   melt: 0.02 },
+  { id: 2, name: 'Серебряная',  color: '#e6eef5', hex: 0xe6eef5, weight: 12,  value: 600,   melt: 0.04 },
+  { id: 3, name: 'Золотая',     color: '#ffcc33', hex: 0xffcc33, weight: 5.5, value: 2500,  melt: 0.08 },
+  { id: 4, name: 'Алмазная',    color: '#5ff3ff', hex: 0x5ff3ff, weight: 2,   value: 10000, melt: 0.15 },
+  { id: 5, name: 'Космическая', color: '#d36bff', hex: 0xd36bff, weight: 0.5, value: 50000, melt: 0.40 },
 ];
 
-// Название авто-машины
 export const MACHINE_NAME = 'Сеноед-3000';
 
-// Инструменты (выбираются в нижней панели)
+// Стог
+export const STACK = {
+  cell: 0.5,          // шаг сетки колонок (м)
+  radius: 10,         // радиус основания (м)
+  layers: 24,         // слоёв в центре
+  layerH: 0.4,
+  straws: 10,         // соломинок в одном пучке
+  chunkSize: 0.37,
+};
+export const needlesForLevel = lvl => Math.min(30, 5 + lvl * 2);
+
+// Игрок
+export const PLAYER = { reach: 3.6, stepUp: 1.05, radius: 0.3 };
+
+// Инструменты (нижняя панель)
 export const TOOLS = {
-  hand:     { id: 'hand',     name: 'Рука',          icon: '✋', price: 0,    desc: 'Нажми на сено, чтобы взять его. Нажми на иглу, чтобы подобрать.' },
-  shovel:   { id: 'shovel',   name: 'Лопата',        icon: '🪏', price: 150,  desc: 'Берёт сразу много сена в радиусе.' },
-  detector: { id: 'detector', name: 'Металлоискатель', icon: '📡', price: 400,  desc: 'Нажми на стог — покажет, насколько близко спрятанная игла.' },
-  magnet:   { id: 'magnet',   name: 'Магнит',        icon: '🧲', price: 3000, desc: 'Вытягивает спрятанные иглы из сена в радиусе. Перезарядка.' },
-  xray:     { id: 'xray',     name: 'Рентген',       icon: '👁️', price: 6000, desc: 'На несколько секунд показывает все иглы сквозь сено.' },
+  hand:     { name: 'Рука',            icon: '✋', price: 0,    desc: 'Нажми на сено рядом — возьмёшь соломинки. Нажми на землю — пойдёшь туда.' },
+  shovel:   { name: 'Вилы',            icon: '🔱', price: 150,  desc: 'Берут солому сразу из нескольких пучков.' },
+  detector: { name: 'Металлоискатель', icon: '📡', price: 400,  desc: 'Пищит тем чаще, чем ближе к тебе спрятанная игла.' },
+  magnet:   { name: 'Магнит',          icon: '🧲', price: 3000, desc: 'Нажми на стог — вытянет спрятанные иглы в радиусе. Перезарядка.' },
+  xray:     { name: 'Рентген',         icon: '👁️', price: 6000, desc: 'На несколько секунд показывает все иглы сквозь сено.' },
+  lighter:  { name: 'Зажигалка',       icon: '🔥', price: null, desc: 'Выплавлена из всех игл стога. Нажми на стог, чтобы сжечь его!' },
 };
-export const TOOL_ORDER = ['hand', 'shovel', 'detector', 'magnet', 'xray'];
+export const TOOL_ORDER = ['hand', 'shovel', 'detector', 'magnet', 'xray', 'lighter'];
+export const COOLDOWNS = { magnet: 15, xray: 25 };
 
-// Покупаемые устройства (не инструменты в руке)
-export const DEVICES = {
-  machine:  { id: 'machine',  name: MACHINE_NAME, icon: '🚜', price: 1500, desc: 'Автоматически разгребает стог. Без подключения к конвейеру остановится, когда заполнится.' },
-  dock:     { id: 'dock',     name: 'Стыковка с конвейером', icon: '🔌', price: 400, requires: 'machine', desc: `${MACHINE_NAME} сам отвозит сено на конвейер и продаёт его.` },
-  scanner:  { id: 'scanner',  name: 'Сканер',        icon: '🛰️', price: 800,  desc: 'Обнаруживает найденные (выпавшие из сена) иглы и подсвечивает их.' },
+// Постройки (ставятся на сетку 1×1 м)
+export const BUILDINGS = {
+  conveyor:  { name: 'Конвейер',   icon: '➡️', price: 15,   size: 1, rotate: true, desc: 'Везёт сено по направлению стрелки. Последний конвейер направь в скупку.' },
+  harvester: { name: MACHINE_NAME, icon: '🚜', price: 1000, priceMult: 1.6, size: 1, rotate: true, desc: 'Гараж с машиной: она сама разгребает стог. Сено выгружается на конвейер перед гаражом — без конвейера машина встанет.' },
+  seller:    { name: 'Скупка',     icon: '🏚️', price: 400,  size: 2, desc: 'Покупает сено. Принимает с конвейера или из корзины (нажми на неё).' },
+  scanner:   { name: 'Сканер',     icon: '🛰️', price: 800,  size: 1, max: 1, desc: 'Обнаруживает выпавшие из сена иглы и подсвечивает их лучом.' },
+  cauldron:  { name: 'Котёл',      icon: '🫕', price: 2000, size: 1, max: 1, noDemolish: true, desc: 'Переплавляет иглы. Из всех игл стога выплавляется зажигалка.' },
 };
+export const BUILD_ORDER = ['conveyor', 'harvester', 'seller', 'scanner'];
+export const BUNDLE = 10; // соломинок в одном тюке на конвейере
 
-// Улучшения. value(lvl) — текущее значение параметра.
+// Улучшения. value(lvl) — текущее значение.
 export const UPGRADES = {
-  basket:       { name: 'Корзина',            icon: '🧺', max: 25, base: 60,   mult: 1.45, value: l => 10 + l * 8,              fmt: v => `${v} сена` },
-  hayPrice:     { name: 'Цена сена',          icon: '💰', max: 30, base: 100,  mult: 1.55, value: l => 1 + l * 0.35,            fmt: v => `$${v.toFixed(2)} / шт` },
-  conveyor:     { name: 'Скорость конвейера', icon: '⏩', max: 15, base: 120,  mult: 1.6,  value: l => 1 + l * 0.25,            fmt: v => `x${v.toFixed(2)}` },
-  shovel:       { name: 'Радиус лопаты',      icon: '🪏', max: 12, base: 200,  mult: 1.6,  value: l => 0.55 + l * 0.12, req: 'shovel',   fmt: v => `${v.toFixed(2)} м` },
-  detector:     { name: 'Дальность детектора',icon: '📡', max: 12, base: 300,  mult: 1.6,  value: l => 2.5 + l * 0.6,  req: 'detector', fmt: v => `${v.toFixed(1)} м` },
-  machineSpeed: { name: 'Скорость машины',    icon: '⚙️', max: 15, base: 600,  mult: 1.55, value: l => 1 + l * 0.3,    req: 'machine',  fmt: v => `x${v.toFixed(1)}` },
-  machineCap:   { name: 'Бак машины',         icon: '🛢️', max: 15, base: 500,  mult: 1.5,  value: l => 30 + l * 20,    req: 'machine',  fmt: v => `${v} сена` },
-  scanner:      { name: 'Сканер: дрон-сборщик', icon: '🛸', max: 10, base: 1500, mult: 1.7, value: l => l,              req: 'scanner',  fmt: v => v === 0 ? 'нет' : `ур. ${v} (${(6 / v).toFixed(1)} с)` },
-  magnet:       { name: 'Радиус магнита',     icon: '🧲', max: 10, base: 2500, mult: 1.6,  value: l => 1.2 + l * 0.3,  req: 'magnet',   fmt: v => `${v.toFixed(1)} м` },
-  xray:         { name: 'Длительность рентгена', icon: '👁️', max: 10, base: 4000, mult: 1.6, value: l => 3 + l * 1, req: 'xray',     fmt: v => `${v} с` },
+  grab:         { name: 'Хват (соломинок за раз)', icon: '✋', max: 29, base: 40,   mult: 1.42, value: l => 1 + l,             fmt: v => `${v} шт` },
+  basket:       { name: 'Корзина',            icon: '🧺', max: 30, base: 50,   mult: 1.4,  value: l => 30 + l * 25,          fmt: v => `${v} шт` },
+  hayPrice:     { name: 'Цена соломы',        icon: '💰', max: 30, base: 120,  mult: 1.55, value: l => 0.5 * (1 + l * 0.3),  fmt: v => `$${v.toFixed(2)} / шт` },
+  walk:         { name: 'Скорость ходьбы',    icon: '👟', max: 10, base: 150,  mult: 1.6,  value: l => 4 + l * 0.5,          fmt: v => `${v.toFixed(1)} м/с` },
+  conveyor:     { name: 'Скорость конвейеров',icon: '⏩', max: 15, base: 150,  mult: 1.6,  value: l => 1.2 + l * 0.3,        fmt: v => `${v.toFixed(1)} кл/с` },
+  shovel:       { name: 'Радиус вил',         icon: '🔱', max: 12, base: 200,  mult: 1.6,  value: l => 0.6 + l * 0.12, req: 'shovel',   fmt: v => `${v.toFixed(2)} м` },
+  detector:     { name: 'Дальность детектора',icon: '📡', max: 15, base: 300,  mult: 1.55, value: l => 3 + l * 0.8,   req: 'detector', fmt: v => `${v.toFixed(1)} м` },
+  harvSpeed:    { name: 'Скорость сеноедов',  icon: '⚙️', max: 15, base: 600,  mult: 1.55, value: l => 1 + l * 0.25,  req: 'harvester', fmt: v => `x${v.toFixed(2)}` },
+  harvRate:     { name: 'Аппетит сеноедов',   icon: '😋', max: 20, base: 500,  mult: 1.5,  value: l => 6 + l * 4,     req: 'harvester', fmt: v => `${v} шт/с` },
+  harvCap:      { name: 'Бак сеноедов',       icon: '🛢️', max: 15, base: 500,  mult: 1.5,  value: l => 60 + l * 40,   req: 'harvester', fmt: v => `${v} шт` },
+  scanner:      { name: 'Дрон-сборщик сканера', icon: '🛸', max: 10, base: 1500, mult: 1.7, value: l => l,             req: 'scanner',  fmt: v => v === 0 ? 'нет' : `ур. ${v} (${(8 / v).toFixed(1)} с)` },
+  magnet:       { name: 'Радиус магнита',     icon: '🧲', max: 10, base: 2500, mult: 1.6,  value: l => 1.5 + l * 0.35, req: 'magnet',   fmt: v => `${v.toFixed(1)} м` },
+  xray:         { name: 'Длительность рентгена', icon: '👁️', max: 10, base: 4000, mult: 1.6, value: l => 3 + l,   req: 'xray',     fmt: v => `${v} с` },
   luck:         { name: 'Удача (редкие иглы)', icon: '🍀', max: 20, base: 800,  mult: 1.65, value: l => l,                         fmt: v => `+${v * 6}%` },
-  needles:      { name: 'Игл в стоге',        icon: '📍', max: 12, base: 700,  mult: 1.7,  value: l => 3 + l,                     fmt: v => `${v} шт` },
 };
 
 export function upgradeCost(key, lvl) {
@@ -53,21 +74,4 @@ export function upgradeCost(key, lvl) {
   return Math.round(u.base * Math.pow(u.mult, lvl));
 }
 
-// Перезарядки инструментов (сек)
-export const COOLDOWNS = { magnet: 15, xray: 25 };
-
-// Параметры стога
-export const STACK = {
-  cell: 0.5,        // размер ячейки
-  baseRadius: 3.6,  // радиус основания
-  layers: 12,       // слоёв в высоту
-  chunkSize: 0.36,
-};
-
-// Положение конвейера/скупки
-export const CONVEYOR = {
-  startX: 5.4, endX: 11.5, z: 0, height: 0.75, width: 1.1,
-  haySpacing: 0.28, // сек между тюками
-  travelTime: 3.2,  // базовое время проезда
-  perBale: 5,       // сена в одном тюке
-};
+export const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];

@@ -1,11 +1,11 @@
-// Стог сена: ~1000 пучков в одном InstancedMesh (1 draw call).
-// Устроен как набор колонок; если убрать пучок снизу, верхние падают вниз.
+// Огромный стог: ~17 тыс. пучков по 10 соломинок.
+// Оптимизация: в InstancedMesh попадают только ВИДИМЫЕ (внешние) пучки — внутренние не рисуются вообще.
+// Стог устроен колонками на квадратной сетке; если убрать пучок, верхние падают вниз.
 import * as THREE from '../vendor/three.module.min.js';
 import { STACK } from './config.js';
 
-const LAYER_H = 0.4;
-const PICK_R = 0.3;
-const MAX_CHUNKS = 2400;
+const PICK_R = 0.32;
+const SPC = STACK.straws;
 
 export function rng(seed) {
   let a = seed >>> 0;
@@ -18,15 +18,6 @@ export function rng(seed) {
   };
 }
 
-const _m = new THREE.Matrix4();
-const _q = new THREE.Quaternion();
-const _p = new THREE.Vector3();
-const _s = new THREE.Vector3();
-const _e = new THREE.Euler();
-const _c = new THREE.Color();
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-
-// Текстура соломы: много тонких стебельков
 function strawTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
@@ -34,10 +25,9 @@ function strawTexture() {
   g.fillStyle = '#d9b04a'; g.fillRect(0, 0, 128, 128);
   for (let i = 0; i < 260; i++) {
     const x = Math.random() * 128, y = Math.random() * 128;
-    const a = -0.5 + Math.random() * 1.0 + (Math.random() < 0.3 ? 1.4 : 0);
+    const a = -0.5 + Math.random() + (Math.random() < 0.3 ? 1.4 : 0);
     const len = 20 + Math.random() * 50;
-    const l = 45 + Math.random() * 35;
-    g.strokeStyle = `hsl(${42 + Math.random() * 10}, ${55 + Math.random() * 30}%, ${l}%)`;
+    g.strokeStyle = `hsl(${42 + Math.random() * 10}, ${55 + Math.random() * 30}%, ${45 + Math.random() * 35}%)`;
     g.lineWidth = 1 + Math.random() * 2;
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); g.stroke();
   }
@@ -47,138 +37,267 @@ function strawTexture() {
   return t;
 }
 
+function fireTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 36, 2, 32, 32, 30);
+  grd.addColorStop(0, 'rgba(255,255,200,1)');
+  grd.addColorStop(0.3, 'rgba(255,170,40,0.9)');
+  grd.addColorStop(0.7, 'rgba(220,60,10,0.4)');
+  grd.addColorStop(1, 'rgba(120,20,0,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const _e = new THREE.Euler();
+const _c = new THREE.Color();
+const BURNT = new THREE.Color(0x2a1a10);
+
 export class Haystack {
   constructor(scene) {
-    const geo = new THREE.DodecahedronGeometry(STACK.chunkSize, 0);
+    this.scene = scene;
+    const { cell, radius: R, layers } = STACK;
+    this.N = Math.ceil(R / cell) + 1;
+    this.W = this.N * 2 + 1;
+    // максимум пучков — по форме стога
+    let max = 0;
+    for (let iz = -this.N; iz <= this.N; iz++) for (let ix = -this.N; ix <= this.N; ix++) {
+      const d = Math.hypot(ix * cell, iz * cell);
+      if (d <= R) max += this.heightFor(d);
+    }
+    this.MAX = max;
+    this.MAXVIS = Math.min(max, 9000);
+
+    const geo = new THREE.IcosahedronGeometry(STACK.chunkSize, 0);
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: strawTexture() });
-    this.mesh = new THREE.InstancedMesh(geo, mat, MAX_CHUNKS);
+    this.mesh = new THREE.InstancedMesh(geo, mat, this.MAXVIS);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.setColorAt(0, _c.set(1, 1, 1));
+    this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
     scene.add(this.mesh);
 
-    // данные пучков (SoA — быстро и без мусора)
-    this.x = new Float32Array(MAX_CHUNKS);
-    this.z = new Float32Array(MAX_CHUNKS);
-    this.y = new Float32Array(MAX_CHUNKS);      // текущая высота
-    this.vy = new Float32Array(MAX_CHUNKS);     // скорость падения
-    this.quat = new Float32Array(MAX_CHUNKS * 4);
-    this.sc = new Float32Array(MAX_CHUNKS * 3);
-    this.alive = new Uint8Array(MAX_CHUNKS);
-    this.col = new Int32Array(MAX_CHUNKS);
+    const M = max;
+    this.x = new Float32Array(M);
+    this.z = new Float32Array(M);
+    this.y = new Float32Array(M);
+    this.vy = new Float32Array(M);
+    this.quat = new Float32Array(M * 4);
+    this.sc = new Float32Array(M * 3);
+    this.rgb = new Float32Array(M * 3);
+    this.straws = new Uint8Array(M);
+    this.alive = new Uint8Array(M);
+    this.col = new Int32Array(M);
+    this.slot = new Int32Array(M).fill(-1);
+    this.burn = new Float32Array(M); // 0 — не горит, >0 — время горения
+    this.vis = new Int32Array(this.MAXVIS);
+    this.visCount = 0;
 
-    this.columns = [];
+    this.columns = new Array(this.W * this.W).fill(null);
+    this.colList = [];
     this.total = 0;
     this.remaining = 0;
+    this.strawsLeft = 0;
     this.falling = new Set();
-    this.flying = []; // {id, t, tx, ty, tz, sx, sy, sz}
-    this.dirty = false;
+    this.dirtyM = false; this.dirtyC = false;
     this.seed = 1;
+
+    // огонь
+    this.burning = new Set();
+    this.fire = null; // {x,y,z,r,t}
+    const FIRE_MAX = 500;
+    this.firePos = new Float32Array(FIRE_MAX * 3);
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.BufferAttribute(this.firePos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.firePts = new THREE.Points(fg, new THREE.PointsMaterial({
+      map: fireTexture(), size: 1.6, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffffff,
+    }));
+    this.firePts.frustumCulled = false;
+    this.firePts.visible = false;
+    this.FIRE_MAX = FIRE_MAX;
+    scene.add(this.firePts);
+    this.onBurnedOut = null;
   }
 
-  generate(seed, snapshotCols = null) {
+  heightFor(d) {
+    const k = d / STACK.radius;
+    return Math.max(1, Math.round(STACK.layers * (1 - k * k) * (0.85 + 0.15 * (1 - k))));
+  }
+
+  levelY(l) { return 0.25 + l * STACK.layerH; }
+
+  colAt(ix, iz) {
+    if (ix < -this.N || ix > this.N || iz < -this.N || iz > this.N) return null;
+    return this.columns[(iz + this.N) * this.W + (ix + this.N)];
+  }
+
+  colHeight(ix, iz) { const c = this.colAt(ix, iz); return c ? c.cells.length : 0; }
+
+  // высота поверхности стога в точке (для ходьбы игрока и машин)
+  heightAt(x, z) {
+    const c = this.colAt(Math.round(x / STACK.cell), Math.round(z / STACK.cell));
+    if (!c || !c.cells.length) return 0;
+    return this.levelY(c.cells.length - 1) + 0.25;
+  }
+
+  // snapshot — строка: по символу на пучок ('0' — убран, иначе 'A'+солома)
+  generate(seed, snapshot = null) {
     this.seed = seed;
     const rand = rng(seed);
-    const { cell, baseRadius: R, layers } = STACK;
-    const n = Math.ceil(R / cell) + 1;
-    this.columns = [];
+    const { cell, radius: R } = STACK;
+    const N = this.N;
+    this.columns.fill(null);
+    this.colList = [];
     let id = 0;
-    for (let iz = -n; iz <= n; iz++) {
-      for (let ix = -n; ix <= n; ix++) {
-        const cx = (ix + (iz & 1) * 0.5) * cell;
-        const cz = iz * cell * 0.88;
+    for (let iz = -N; iz <= N; iz++) {
+      for (let ix = -N; ix <= N; ix++) {
+        const cx = ix * cell, cz = iz * cell;
         const d = Math.hypot(cx, cz);
         if (d > R) continue;
-        const h = Math.max(1, Math.round(layers * Math.pow(1 - Math.pow(d / R, 2), 0.55)));
-        const column = { cx, cz, d, cells: [] };
-        const ci = this.columns.length;
-        this.columns.push(column);
+        const h = this.heightFor(d);
+        const column = { ix, iz, cx, cz, d, cells: [], claimed: false };
+        this.columns[(iz + N) * this.W + (ix + N)] = column;
+        this.colList.push(column);
         for (let l = 0; l < h; l++) {
-          if (id >= MAX_CHUNKS) break;
-          this.x[id] = cx + (rand() - 0.5) * 0.16;
-          this.z[id] = cz + (rand() - 0.5) * 0.16;
+          this.x[id] = cx + (rand() - 0.5) * 0.14;
+          this.z[id] = cz + (rand() - 0.5) * 0.14;
           _e.set(rand() * 6.28, rand() * 6.28, rand() * 6.28);
           _q.setFromEuler(_e);
-          this.quat.set([_q.x, _q.y, _q.z, _q.w], id * 4);
-          const k = 0.85 + rand() * 0.35;
-          this.sc.set([k * (1 + rand() * 0.3), k * (0.7 + rand() * 0.2), k * (1 + rand() * 0.3)], id * 3);
-          // цвет сена
+          this.quat[id * 4] = _q.x; this.quat[id * 4 + 1] = _q.y; this.quat[id * 4 + 2] = _q.z; this.quat[id * 4 + 3] = _q.w;
+          const k = 0.9 + rand() * 0.3;
+          this.sc[id * 3] = k * (1.1 + rand() * 0.3);
+          this.sc[id * 3 + 1] = k * (0.7 + rand() * 0.2);
+          this.sc[id * 3 + 2] = k * (1.1 + rand() * 0.3);
           _c.setHSL(0.12 + (rand() - 0.5) * 0.04, 0.5 + rand() * 0.3, 0.72 + rand() * 0.18);
-          this.mesh.setColorAt(id, _c);
-          this.col[id] = ci;
-          column.cells.push(id);
+          this.rgb[id * 3] = _c.r; this.rgb[id * 3 + 1] = _c.g; this.rgb[id * 3 + 2] = _c.b;
+          this.col[id] = this.colList.length - 1;
+          let s = SPC;
+          if (snapshot) { const ch = snapshot.charCodeAt(id); s = ch === 48 || isNaN(ch) ? 0 : Math.min(SPC, ch - 64); }
+          this.straws[id] = s;
+          this.alive[id] = s > 0 ? 1 : 0;
+          this.burn[id] = 0;
+          if (s > 0) column.cells.push(id);
           id++;
         }
       }
     }
     this.total = id;
-    this.mesh.count = id;
-    this.alive.fill(0);
+    this.slot.fill(-1);
+    this.visCount = 0;
     this.falling.clear();
-    this.flying.length = 0;
-
-    if (snapshotCols) {
-      // восстановление сохранённого стога
-      for (const c of this.columns) c.cells = [];
-      for (let ci = 0; ci < snapshotCols.length && ci < this.columns.length; ci++) {
-        this.columns[ci].cells = snapshotCols[ci].filter(i => i < id);
-      }
+    this.burning.clear();
+    this.fire = null;
+    this.firePts.visible = false;
+    this.remaining = 0; this.strawsLeft = 0;
+    for (const c of this.colList) {
+      c.cells.forEach((cid, l) => { this.y[cid] = this.levelY(l); this.vy[cid] = 0; this.remaining++; this.strawsLeft += this.straws[cid]; });
     }
-    this.remaining = 0;
-    for (const c of this.columns) {
-      c.cells.forEach((cid, l) => {
-        this.alive[cid] = 1;
-        this.y[cid] = this.levelY(l);
-        this.vy[cid] = 0;
-        this.remaining++;
-      });
-    }
-    for (let i = 0; i < id; i++) this.writeMatrix(i);
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    for (const c of this.colList) this.updateColumnVis(c);
+    this.dirtyM = this.dirtyC = true;
   }
 
-  levelY(l) { return 0.26 + l * LAYER_H; }
+  // ---------- видимость ----------
+  updateColumnVis(c) {
+    const n = c.cells.length;
+    const hm = Math.min(this.colHeight(c.ix + 1, c.iz), this.colHeight(c.ix - 1, c.iz), this.colHeight(c.ix, c.iz + 1), this.colHeight(c.ix, c.iz - 1));
+    for (let l = 0; l < n; l++) this.setVisible(c.cells[l], l >= hm || l === n - 1 || this.falling.has(c.cells[l]));
+  }
 
-  writeMatrix(id, scaleMul = 1) {
-    if (!this.alive[id] && scaleMul === 1) { this.mesh.setMatrixAt(id, ZERO); return; }
+  updateAround(c) {
+    this.updateColumnVis(c);
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nc = this.colAt(c.ix + dx, c.iz + dz);
+      if (nc) this.updateColumnVis(nc);
+    }
+  }
+
+  setVisible(id, v) {
+    const s = this.slot[id];
+    if (v) {
+      if (s >= 0) return;
+      if (this.visCount >= this.MAXVIS) return;
+      const ns = this.visCount++;
+      this.vis[ns] = id; this.slot[id] = ns;
+      this.writeMatrix(id); this.writeColor(id);
+    } else {
+      if (s < 0) return;
+      const last = --this.visCount;
+      if (s !== last) {
+        const mv = this.vis[last];
+        this.vis[s] = mv; this.slot[mv] = s;
+        this.writeMatrix(mv); this.writeColor(mv);
+      }
+      this.slot[id] = -1;
+    }
+    this.dirtyM = true;
+  }
+
+  writeMatrix(id) {
+    const s = this.slot[id];
+    if (s < 0) return;
+    const f = 0.45 + 0.55 * (this.straws[id] / SPC);
     _p.set(this.x[id], this.y[id], this.z[id]);
     _q.fromArray(this.quat, id * 4);
-    _s.fromArray(this.sc, id * 3).multiplyScalar(scaleMul);
+    _s.fromArray(this.sc, id * 3).multiplyScalar(f);
     _m.compose(_p, _q, _s);
-    this.mesh.setMatrixAt(id, _m);
+    this.mesh.setMatrixAt(s, _m);
+    this.dirtyM = true;
+  }
+
+  writeColor(id) {
+    const s = this.slot[id];
+    if (s < 0) return;
+    _c.fromArray(this.rgb, id * 3);
+    if (this.burn[id] > 0) _c.lerp(BURNT, Math.min(1, this.burn[id] / 1.2));
+    this.mesh.setColorAt(s, _c);
+    this.dirtyC = true;
   }
 
   chunkPos(id, out) { return out.set(this.x[id], this.y[id], this.z[id]); }
 
-  // Удалить пучок. flyTo — куда улетает (визуально). Возвращает true при успехе.
-  remove(id, flyTo) {
-    if (!this.alive[id]) return false;
-    this.alive[id] = 0;
-    this.remaining--;
-    const column = this.columns[this.col[id]];
-    const idx = column.cells.indexOf(id);
-    if (idx >= 0) {
-      column.cells.splice(idx, 1);
-      for (let l = idx; l < column.cells.length; l++) this.falling.add(column.cells[l]);
-    }
-    this.falling.delete(id);
-    if (flyTo) {
-      this.flying.push({ id, t: 0, sx: this.x[id], sy: this.y[id], sz: this.z[id], tx: flyTo.x, ty: flyTo.y, tz: flyTo.z });
-    } else {
-      this.mesh.setMatrixAt(id, ZERO);
-    }
-    this.dirty = true;
-    return true;
+  // ---------- изменение ----------
+  // Взять n соломинок из пучка. Возвращает сколько взято.
+  take(id, n) {
+    if (!this.alive[id] || n <= 0) return 0;
+    const t = Math.min(n, this.straws[id]);
+    this.straws[id] -= t;
+    this.strawsLeft -= t;
+    if (this.straws[id] === 0) this.removeChunk(id);
+    else this.writeMatrix(id);
+    return t;
   }
 
-  // Луч -> ближайший пучок (сфера-тест, быстрее чем по треугольникам)
+  removeChunk(id) {
+    if (!this.alive[id]) return;
+    this.strawsLeft -= this.straws[id];
+    this.straws[id] = 0;
+    this.alive[id] = 0;
+    this.remaining--;
+    this.setVisible(id, false);
+    this.falling.delete(id);
+    this.burning.delete(id);
+    const c = this.colList[this.col[id]];
+    const idx = c.cells.indexOf(id);
+    if (idx >= 0) {
+      c.cells.splice(idx, 1);
+      for (let l = idx; l < c.cells.length; l++) this.falling.add(c.cells[l]);
+    }
+    this.updateAround(c);
+  }
+
+  // ---------- запросы ----------
   raycast(ray) {
     const o = ray.origin, d = ray.direction;
     let best = -1, bestT = Infinity;
     const r2 = PICK_R * PICK_R;
-    for (let i = 0; i < this.total; i++) {
-      if (!this.alive[i]) continue;
+    for (let s = 0; s < this.visCount; s++) {
+      const i = this.vis[s];
       const lx = this.x[i] - o.x, ly = this.y[i] - o.y, lz = this.z[i] - o.z;
       const t = lx * d.x + ly * d.y + lz * d.z;
       if (t < 0) continue;
@@ -190,78 +309,105 @@ export class Haystack {
     return best < 0 ? null : { id: best, t: bestT };
   }
 
-  inSphere(c, r, out = []) {
+  // видимые пучки в сфере (ближние первыми)
+  visibleInSphere(c, r, out = []) {
     out.length = 0;
     const r2 = r * r;
-    for (let i = 0; i < this.total; i++) {
-      if (!this.alive[i]) continue;
+    for (let s = 0; s < this.visCount; s++) {
+      const i = this.vis[s];
       const dx = this.x[i] - c.x, dy = this.y[i] - c.y, dz = this.z[i] - c.z;
-      if (dx * dx + dy * dy + dz * dz <= r2) out.push(i);
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 <= r2) out.push(i);
     }
-    // сначала верхние, чтобы гравитация выглядела аккуратно
     out.sort((a, b) => this.y[b] - this.y[a]);
     return out;
   }
 
-  // самая внешняя непустая колонка ближе всего к углу angle (для машины)
-  outerColumnNear(angle) {
-    let best = null, bestScore = -Infinity;
-    for (const c of this.columns) {
-      if (!c.cells.length) continue;
-      const a = Math.atan2(c.cz, c.cx);
-      let da = Math.abs(a - angle); if (da > Math.PI) da = Math.PI * 2 - da;
-      const score = c.d * 2 - da * 1.6;
-      if (score > bestScore) { bestScore = score; best = c; }
+  // ближайшая непустая незанятая колонка к точке (для сеноедов)
+  nearestColumn(x, z) {
+    let best = null, bd = Infinity;
+    for (const c of this.colList) {
+      if (!c.cells.length || c.claimed) continue;
+      const d = (c.cx - x) ** 2 + (c.cz - z) ** 2;
+      if (d < bd) { bd = d; best = c; }
     }
     return best;
   }
 
-  topY() {
-    let m = 0;
-    for (const c of this.columns) if (c.cells.length) m = Math.max(m, this.levelY(c.cells.length - 1));
-    return m;
+  // ---------- огонь ----------
+  ignite(p) {
+    if (this.fire) return;
+    this.fire = { x: p.x, y: p.y, z: p.z, r: 0.5, t: 0, scan: 0 };
+    this.firePts.visible = true;
   }
 
-  update(dt) {
+  updateFire(dt, time) {
+    const f = this.fire;
+    if (!f) return;
+    f.t += dt;
+    f.r += dt * 1.6;
+    f.scan -= dt;
+    if (f.scan <= 0) {
+      f.scan = 0.15;
+      const r2 = f.r * f.r;
+      for (const c of this.colList) {
+        if (!c.cells.length) continue;
+        for (const id of c.cells) {
+          if (this.burn[id] > 0) continue;
+          const dx = this.x[id] - f.x, dy = (this.y[id] - f.y) * 0.6, dz = this.z[id] - f.z;
+          if (dx * dx + dy * dy + dz * dz < r2) { this.burn[id] = 0.001; this.burning.add(id); }
+        }
+      }
+    }
+    let n = 0;
+    const toRemove = [];
+    for (const id of this.burning) {
+      this.burn[id] += dt;
+      this.writeColor(id);
+      if (this.burn[id] > 1.6 + (id % 7) * 0.1) toRemove.push(id);
+      else if (n < this.FIRE_MAX && this.slot[id] >= 0 && (id % 3 === 0)) {
+        this.firePos[n * 3] = this.x[id] + Math.sin(time * 9 + id) * 0.15;
+        this.firePos[n * 3 + 1] = this.y[id] + 0.3 + ((time * 2 + id * 0.37) % 1) * 0.6;
+        this.firePos[n * 3 + 2] = this.z[id] + Math.cos(time * 7 + id) * 0.15;
+        n++;
+      }
+    }
+    for (const id of toRemove) this.removeChunk(id);
+    this.firePts.geometry.setDrawRange(0, n);
+    this.firePts.geometry.attributes.position.needsUpdate = true;
+    if (this.remaining === 0) {
+      this.fire = null;
+      this.firePts.visible = false;
+      this.onBurnedOut && this.onBurnedOut();
+    }
+  }
+
+  update(dt, time) {
     if (this.falling.size) {
+      const touched = new Set();
       for (const id of this.falling) {
-        const column = this.columns[this.col[id]];
-        const target = this.levelY(column.cells.indexOf(id));
-        this.vy[id] += 18 * dt;
+        const c = this.colList[this.col[id]];
+        const target = this.levelY(c.cells.indexOf(id));
+        this.vy[id] += 20 * dt;
         this.y[id] -= this.vy[id] * dt;
         if (this.y[id] <= target) {
           this.y[id] = target; this.vy[id] = 0;
           this.falling.delete(id);
+          touched.add(c);
         }
         this.writeMatrix(id);
       }
-      this.dirty = true;
+      for (const c of touched) this.updateColumnVis(c);
     }
-    if (this.flying.length) {
-      for (let i = this.flying.length - 1; i >= 0; i--) {
-        const f = this.flying[i];
-        f.t += dt * 3.2;
-        const k = Math.min(1, f.t);
-        const e = k * k;
-        this.x[f.id] = f.sx + (f.tx - f.sx) * e;
-        this.y[f.id] = f.sy + (f.ty - f.sy) * e + Math.sin(k * Math.PI) * 0.8;
-        this.z[f.id] = f.sz + (f.tz - f.sz) * e;
-        if (k >= 1) {
-          this.mesh.setMatrixAt(f.id, ZERO);
-          this.flying.splice(i, 1);
-        } else {
-          this.writeMatrix(f.id, 1 - k * 0.7);
-        }
-      }
-      this.dirty = true;
-    }
-    if (this.dirty) {
-      this.mesh.instanceMatrix.needsUpdate = true;
-      this.dirty = false;
-    }
+    this.updateFire(dt, time);
+    this.mesh.count = this.visCount;
+    if (this.dirtyM) { this.mesh.instanceMatrix.needsUpdate = true; this.dirtyM = false; }
+    if (this.dirtyC) { this.mesh.instanceColor.needsUpdate = true; this.dirtyC = false; }
   }
 
   snapshot() {
-    return { seed: this.seed, cols: this.columns.map(c => c.cells.slice()) };
+    const a = new Array(this.total);
+    for (let i = 0; i < this.total; i++) a[i] = this.alive[i] ? String.fromCharCode(64 + this.straws[i]) : '0';
+    return a.join('');
   }
 }

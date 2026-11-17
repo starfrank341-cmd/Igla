@@ -1,8 +1,7 @@
-// Иглы: спрятаны внутри пучков сена. Когда пучок убирают — игла выпадает на землю.
+// Иглы: спрятаны внутри пучков сена. Когда пучок разобран — игла выскакивает и лежит на сене.
 import * as THREE from '../vendor/three.module.min.js';
-import { RARITIES, STACK } from './config.js';
+import { RARITIES } from './config.js';
 
-const _v = new THREE.Vector3();
 const _proj = new THREE.Vector3();
 
 function sparkleTexture() {
@@ -19,8 +18,8 @@ function sparkleTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-export function rollRarity(luck) {
-  const k = 1 + luck * 0.06;
+export function rollRarity(luck, level = 1) {
+  const k = 1 + luck * 0.06 + (level - 1) * 0.04;
   let total = 0;
   const w = RARITIES.map((r, i) => { const x = r.weight * Math.pow(k, i); total += x; return x; });
   let t = Math.random() * total;
@@ -30,54 +29,43 @@ export function rollRarity(luck) {
 
 export function rollQuality(luck) {
   const a = Math.random(), b = Math.random();
-  const base = Math.max(a, b * (0.5 + luck * 0.03)); // удача чуть смещает вверх
+  const base = Math.max(a, b * (0.5 + luck * 0.03));
   return Math.max(1, Math.min(100, Math.round(base * 100)));
 }
 
 export class Needles {
   constructor(scene, haystack) {
-    this.scene = scene;
     this.stack = haystack;
     this.list = [];
     this.group = new THREE.Group();
     scene.add(this.group);
     this.xray = false;
 
-    // общая геометрия иглы: тело + остриё + ушко
-    const body = new THREE.CylinderGeometry(0.025, 0.025, 0.55, 6);
-    const tip = new THREE.ConeGeometry(0.025, 0.16, 6); tip.translate(0, 0.355, 0);
-    const eye = new THREE.TorusGeometry(0.045, 0.014, 4, 8); eye.translate(0, -0.3, 0);
+    const body = new THREE.CylinderGeometry(0.03, 0.03, 0.6, 6);
+    const tip = new THREE.ConeGeometry(0.03, 0.18, 6); tip.translate(0, 0.39, 0);
+    const eye = new THREE.TorusGeometry(0.05, 0.016, 4, 8); eye.translate(0, -0.33, 0);
     this.geos = [body, tip, eye];
-
-    this.mats = RARITIES.map(r => new THREE.MeshPhongMaterial({
-      color: r.hex, emissive: r.hex, emissiveIntensity: 0.25, shininess: 90, specular: 0xffffff,
-    }));
-    this.xrayMats = RARITIES.map(r => new THREE.MeshBasicMaterial({
-      color: r.hex, depthTest: false, transparent: true, opacity: 0.95,
-    }));
+    this.mats = RARITIES.map(r => new THREE.MeshPhongMaterial({ color: r.hex, emissive: r.hex, emissiveIntensity: 0.3, shininess: 90, specular: 0xffffff }));
+    this.xrayMats = RARITIES.map(r => new THREE.MeshBasicMaterial({ color: r.hex, depthTest: false, transparent: true, opacity: 0.95 }));
     this.sparkTex = sparkleTexture();
-    this.beaconGeo = new THREE.CylinderGeometry(0.12, 0.12, 8, 8, 1, true);
-    this.beaconGeo.translate(0, 4, 0);
+    this.beaconGeo = new THREE.CylinderGeometry(0.12, 0.12, 14, 8, 1, true);
+    this.beaconGeo.translate(0, 7, 0);
     this.beaconMats = RARITIES.map(r => new THREE.MeshBasicMaterial({
       color: r.hex, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     }));
-
-    this.onExposed = null;   // (needle) => {}
-    this.onCollected = null; // (needle) => {}
+    this.onExposed = null;
+    this.onCollected = null;
     this.scannerOn = false;
+    this.droneTarget = new THREE.Vector3();
   }
 
   makeMesh(r) {
     const g = new THREE.Group();
-    for (const geo of this.geos) {
-      const m = new THREE.Mesh(geo, this.mats[r]);
-      m.renderOrder = 2;
-      g.add(m);
-    }
+    for (const geo of this.geos) g.add(new THREE.Mesh(geo, this.mats[r]));
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({
       map: this.sparkTex, color: RARITIES[r].hex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
-    sp.scale.set(0.9, 0.9, 0.9);
+    sp.scale.set(1.1, 1.1, 1.1);
     sp.visible = false;
     g.add(sp);
     g.userData.sprite = sp;
@@ -100,7 +88,7 @@ export class Needles {
       r, q, chunk, state: 'hidden',
       mesh: this.makeMesh(r),
       pos: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(),
-      t: 0, spin: Math.random() * 6, beacon: null, detected: false, droneT: 0,
+      t: 0, spin: Math.random() * 6, beacon: null, droneT: 0,
     };
     n.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
     this.group.add(n.mesh);
@@ -111,32 +99,31 @@ export class Needles {
     return n;
   }
 
-  // Разложить иглы по стогу (предпочтительно глубже внутри)
-  spawnForStack(count, luck) {
+  // разложить иглы по стогу (в основном внутри, а не на поверхности)
+  spawnForStack(count, luck, level) {
     const s = this.stack;
     const used = new Set();
     let tries = 0;
-    while (used.size < count && tries < 5000) {
+    while (used.size < count && tries < 20000) {
       tries++;
-      const c = s.columns[(Math.random() * s.columns.length) | 0];
-      if (!c.cells.length) continue;
-      if (c.d > STACK.baseRadius * 0.85 && Math.random() < 0.7) continue;
-      const l = Math.floor(Math.random() * Math.max(1, c.cells.length - 1));
+      const c = s.colList[(Math.random() * s.colList.length) | 0];
+      if (c.cells.length < 2) continue;
+      const l = Math.floor(Math.random() * (c.cells.length - 1));
       const id = c.cells[l];
-      if (used.has(id)) continue;
+      if (used.has(id) || s.slot[id] >= 0 && Math.random() < 0.85) continue; // избегаем видимых
       used.add(id);
-      this.add(rollRarity(luck), rollQuality(luck), id);
+      this.add(rollRarity(luck, level), rollQuality(luck), id);
     }
+    return used.size;
   }
 
   applyVisibility(n) {
     const hidden = n.state === 'hidden';
-    const show = !hidden || this.xray;
-    n.mesh.visible = show;
     const useX = hidden && this.xray;
+    n.mesh.visible = !hidden || this.xray;
     for (let i = 0; i < 3; i++) {
       n.mesh.children[i].material = useX ? this.xrayMats[n.r] : this.mats[n.r];
-      n.mesh.children[i].renderOrder = useX ? 10 : 2;
+      n.mesh.children[i].renderOrder = useX ? 10 : 0;
     }
     n.mesh.userData.sprite.visible = !hidden || useX;
     n.mesh.userData.sprite.material.depthTest = !useX;
@@ -148,45 +135,34 @@ export class Needles {
     for (const n of this.list) this.applyVisibility(n);
   }
 
-  // выпасть из сена и отлететь на землю рядом со стогом
+  // игла выскакивает из сена
   expose(n) {
     if (n.state !== 'hidden') return;
     n.state = 'flying';
     n.chunk = -1;
     n.from.copy(n.pos);
-    const a = Math.atan2(n.pos.z, n.pos.x) + (Math.random() - 0.5) * 0.6;
-    const r = Math.max(Math.hypot(n.pos.x, n.pos.z) + 1.2, 1.5) + Math.random() * 1.2;
-    let tx = Math.cos(a) * r, tz = Math.sin(a) * r;
-    // не падать на конвейер
-    if (tx > 4.6 && Math.abs(tz) < 1.2) tz = Math.sign(tz || 1) * 1.5;
-    n.to.set(tx, 0.06, tz);
+    const a = Math.random() * Math.PI * 2;
+    n.to.set(n.pos.x + Math.cos(a) * 0.4, 0, n.pos.z + Math.sin(a) * 0.4);
     n.t = 0;
     this.applyVisibility(n);
   }
 
-  // Магнит: вытянуть спрятанные иглы в радиусе
   pullInRadius(center, radius) {
     let c = 0;
-    for (const n of this.list) {
-      if (n.state === 'hidden' && n.pos.distanceTo(center) <= radius) { this.expose(n); c++; }
-    }
+    for (const n of this.list) if (n.state === 'hidden' && n.pos.distanceTo(center) <= radius) { this.expose(n); c++; }
     return c;
   }
 
   revealAll() { for (const n of this.list) if (n.state === 'hidden') this.expose(n); }
+  hiddenCount() { let c = 0; for (const n of this.list) if (n.state === 'hidden') c++; return c; }
 
-  hiddenCount() { return this.list.filter(n => n.state === 'hidden').length; }
-  activeCount() { return this.list.filter(n => n.state !== 'collecting').length; }
-
-  // ближайшая спрятанная игла к точке (для металлоискателя)
   nearestHidden(p) {
     let best = Infinity;
     for (const n of this.list) if (n.state === 'hidden') best = Math.min(best, n.pos.distanceTo(p));
     return best;
   }
 
-  // поиск иглы на экране возле точки нажатия (щедрый радиус для пальца)
-  pickScreen(sx, sy, camera, w, h, radiusPx = 48) {
+  pickScreen(sx, sy, camera, w, h, radiusPx = 50) {
     let best = null, bd = radiusPx * radiusPx;
     for (const n of this.list) {
       if (n.state !== 'ground' && n.state !== 'flying') continue;
@@ -199,56 +175,60 @@ export class Needles {
     return best;
   }
 
-  collect(n, target) {
+  collect(n, targetObj) {
     if (n.state === 'collecting') return;
     n.state = 'collecting';
     n.from.copy(n.mesh.position);
-    n.to.copy(target);
+    n.target = targetObj; // Object3D, за которым летит игла
     n.t = 0;
     if (n.beacon) { this.group.remove(n.beacon); n.beacon = null; }
   }
 
-  update(dt, time, camera, scannerLevel) {
+  update(dt, time, scannerLevel, droneObj) {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const n = this.list[i];
       if (n.state === 'hidden') {
         if (n.chunk >= 0 && this.stack.alive[n.chunk]) {
           this.stack.chunkPos(n.chunk, n.pos);
           n.mesh.position.copy(n.pos);
-        } else {
-          this.expose(n);
-        }
+        } else this.expose(n);
       } else if (n.state === 'flying') {
-        n.t += dt * 1.4;
+        n.t += dt * 1.8;
         const k = Math.min(1, n.t);
+        const ground = this.stack.heightAt(n.to.x, n.to.z) + 0.1;
         n.mesh.position.lerpVectors(n.from, n.to, k);
-        n.mesh.position.y += Math.sin(k * Math.PI) * 1.6;
+        n.mesh.position.y = n.from.y + (ground - n.from.y) * k + Math.sin(k * Math.PI) * 1.4;
         n.mesh.rotation.x += dt * 12; n.mesh.rotation.y += dt * 7;
         if (k >= 1) {
           n.state = 'ground';
-          n.pos.copy(n.to);
           n.mesh.rotation.set(Math.PI / 2, 0, Math.random() * 6);
           this.onExposed && this.onExposed(n);
         }
       } else if (n.state === 'ground') {
         n.spin += dt;
-        n.mesh.position.y = 0.12 + Math.sin(time * 3 + n.spin) * 0.04;
+        const ground = this.stack.heightAt(n.to.x, n.to.z) + 0.12;
+        n.pos.set(n.to.x, ground, n.to.z);
+        n.mesh.position.set(n.to.x, ground + Math.sin(time * 3 + n.spin) * 0.05, n.to.z);
         n.mesh.rotation.z += dt * 0.8;
         if (this.scannerOn && !n.beacon) {
           n.beacon = new THREE.Mesh(this.beaconGeo, this.beaconMats[n.r]);
-          n.beacon.position.copy(n.to);
           this.group.add(n.beacon);
         }
-        if (n.beacon) n.beacon.scale.set(1 + Math.sin(time * 4) * 0.2, 1, 1 + Math.sin(time * 4) * 0.2);
-        // дрон-сборщик сканера
-        if (scannerLevel > 0) {
+        if (n.beacon) {
+          n.beacon.position.copy(n.pos);
+          const s = 1 + Math.sin(time * 4) * 0.2;
+          n.beacon.scale.set(s, 1, s);
+        }
+        if (scannerLevel > 0 && droneObj) {
           n.droneT += dt;
-          if (n.droneT > 6 / scannerLevel) this.collect(n, _v.set(-6, 3, -5));
+          if (n.droneT > 8 / scannerLevel) this.collect(n, droneObj);
         }
       } else if (n.state === 'collecting') {
         n.t += dt * 2.2;
         const k = Math.min(1, n.t);
-        n.mesh.position.lerpVectors(n.from, n.to, k * k);
+        n.target.getWorldPosition(_proj);
+        _proj.y += 1.2;
+        n.mesh.position.lerpVectors(n.from, _proj, k * k);
         n.mesh.position.y += Math.sin(k * Math.PI) * 1.2;
         n.mesh.scale.setScalar(1 + Math.sin(k * Math.PI) * 0.8);
         n.mesh.rotation.y += dt * 15;
@@ -268,8 +248,7 @@ export class Needles {
 
   snapshot() {
     return this.list.filter(n => n.state !== 'collecting').map(n => ({
-      r: n.r, q: n.q, c: n.chunk,
-      s: n.state === 'hidden' ? 'h' : 'g',
+      r: n.r, q: n.q, c: n.chunk, s: n.state === 'hidden' ? 'h' : 'g',
       x: +n.to.x.toFixed(2), z: +n.to.z.toFixed(2),
     }));
   }
@@ -277,14 +256,11 @@ export class Needles {
   restore(arr) {
     this.clear();
     for (const d of arr || []) {
-      if (d.s === 'h' && d.c >= 0 && this.stack.alive[d.c]) {
-        this.add(d.r, d.q, d.c);
-      } else {
+      if (d.s === 'h' && d.c >= 0 && this.stack.alive[d.c]) this.add(d.r, d.q, d.c);
+      else {
         const n = this.add(d.r, d.q, -1);
         n.state = 'ground';
-        n.to.set(d.x, 0.06, d.z);
-        n.pos.copy(n.to);
-        n.mesh.position.copy(n.to);
+        n.to.set(d.x, 0, d.z);
         n.mesh.rotation.set(Math.PI / 2, 0, 0);
         this.applyVisibility(n);
       }

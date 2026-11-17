@@ -1,6 +1,6 @@
-// HTML-интерфейс поверх 3D: HUD, панель инструментов, магазин, коллекция игл, админ-меню.
-import { RARITIES, TOOLS, TOOL_ORDER, DEVICES, UPGRADES, upgradeCost, MACHINE_NAME, COOLDOWNS } from './config.js';
-import { state, up, needleScore, incomeMult } from './state.js';
+// HTML-интерфейс поверх 3D: HUD, инструменты, стройка, магазин, иглы, админ-меню.
+import { RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, STACK } from './config.js';
+import { state, up, needleScore, incomeMult, meltBonusOf, meltValueOf } from './state.js';
 
 const $ = id => document.getElementById(id);
 
@@ -12,33 +12,31 @@ export function fmt(n) {
   return String(n);
 }
 
-export function needleValue(n) {
-  return Math.round(RARITIES[n.r].value * (0.5 + n.q / 100));
-}
-
 export class UI {
   constructor(game) {
     this.game = game;
-    this.panel = null;      // 'shop' | 'needles' | 'admin'
+    this.panel = null;
     this.shopTab = 'tools';
     this.last = {};
     this.toastsEl = $('toasts');
     this.floatPool = [];
 
+    $('btnBuild').onclick = () => this.open('build');
     $('btnShop').onclick = () => this.open('shop');
     $('btnCol').onclick = () => this.open('needles');
     $('btnAdmin').onclick = () => this.open('admin');
     $('panelClose').onclick = () => this.close();
     $('panelBg').onclick = () => this.close();
-    $('newStackBtn').onclick = () => game.newStack(true);
-    $('scanAlert').onclick = () => game.focusGroundNeedle();
-    $('basketPill').onclick = () => this.toast('Нажми на жёлтую воронку конвейера, чтобы продать сено', 'info');
+    $('scanAlert').onclick = () => game.goToGroundNeedle();
+    $('hint').onclick = () => game.hintAction();
+    $('bRot').onclick = () => game.buildRotate();
+    $('bOk').onclick = () => game.buildConfirm();
+    $('bCancel').onclick = () => game.buildCancel();
     $('panelBody').addEventListener('click', e => this.onPanelClick(e));
     $('panelBody').addEventListener('change', e => this.onPanelChange(e));
     this.buildTools();
   }
 
-  // ---------- нижняя панель инструментов ----------
   buildTools() {
     const el = $('tools');
     el.innerHTML = '';
@@ -46,8 +44,9 @@ export class UI {
     for (const id of TOOL_ORDER) {
       const t = TOOLS[id];
       const b = document.createElement('button');
-      b.className = 'tool';
-      b.innerHTML = `<span class="ti">${t.icon}</span><span class="tn">${t.name}</span><span class="cd"></span><span class="lock">🔒 $${fmt(t.price)}</span>`;
+      b.className = 'tool' + (id === 'lighter' ? ' lighter' : '');
+      b.innerHTML = `<span class="ti">${t.icon}</span><span class="tn">${t.name}</span><span class="cd"></span>` +
+        (t.price ? `<span class="lock">🔒 $${fmt(t.price)}</span>` : '');
       b.onclick = () => this.game.toolPressed(id);
       el.appendChild(b);
       this.toolBtns[id] = b;
@@ -57,23 +56,20 @@ export class UI {
   refreshTools(now) {
     for (const id of TOOL_ORDER) {
       const b = this.toolBtns[id];
-      const owned = !!state.owned[id];
+      if (id === 'lighter') { b.classList.toggle('hidden', !state.hasLighter); }
+      const owned = id === 'lighter' ? state.hasLighter : !!state.owned[id];
       b.classList.toggle('locked', !owned);
       b.classList.toggle('active', state.tool === id);
-      const cdEnd = this.game.cooldowns[id] || 0;
-      const left = Math.max(0, cdEnd - now);
-      const cd = b.querySelector('.cd');
+      const left = Math.max(0, (this.game.cooldowns[id] || 0) - now);
       const txt = left > 0 ? Math.ceil(left) + 'с' : '';
+      const cd = b.querySelector('.cd');
       if (cd.textContent !== txt) cd.textContent = txt;
       b.classList.toggle('cooling', left > 0);
       if (id === 'xray') b.classList.toggle('on', this.game.xrayActive());
     }
   }
 
-  // ---------- HUD ----------
-  setText(id, v) {
-    if (this.last[id] !== v) { this.last[id] = v; $(id).textContent = v; }
-  }
+  setText(id, v) { if (this.last[id] !== v) { this.last[id] = v; $(id).textContent = v; } }
 
   refreshHud(now) {
     const g = this.game;
@@ -81,20 +77,33 @@ export class UI {
     const cap = up('basket');
     this.setText('basket', `${state.basket}/${cap}`);
     $('basketPill').classList.toggle('full', state.basket >= cap);
-    const pct = g.stack.total ? Math.round((g.stack.remaining / g.stack.total) * 100) : 0;
-    this.setText('stackPct', pct + '%');
-    this.setText('needleLeft', `${g.needles.hiddenCount()}`);
-    const mult = incomeMult();
-    this.setText('multVal', `x${mult.toFixed(2)}`);
+    const found = state.stackNeedles - g.needles.hiddenCount();
+    this.setText('needleFound', `${found}/${state.stackNeedles}`);
+    this.setText('carried', String(state.carried.length));
+    $('carriedPill').classList.toggle('hidden', !state.carried.length);
+    const totalStraws = g.stack.total * STACK.straws;
+    const pct = totalStraws ? (g.stack.strawsLeft / totalStraws) * 100 : 0;
+    this.setText('stackPct', (pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)) + '%');
+    this.setText('multVal', `x${incomeMult().toFixed(2)}`);
+    this.setText('lvl', `Стог №${state.stackLevel}`);
 
     const ground = g.needles.list.filter(n => n.state === 'ground').length;
-    const sa = $('scanAlert');
-    const showScan = state.owned.scanner && ground > 0;
-    sa.classList.toggle('hidden', !showScan);
-    if (showScan) this.setText('scanAlert', `🛰️ Сканер: найдено игл на земле — ${ground}. Показать`);
+    const showScan = g.hasBuilding('scanner') && ground > 0;
+    $('scanAlert').classList.toggle('hidden', !showScan);
+    if (showScan) this.setText('scanAlert', `🛰️ Сканер: на сене лежит игл — ${ground}. Идти к игле`);
 
-    $('newStackBtn').classList.toggle('hidden', !(g.needles.activeCount() === 0 && g.stack.remaining > 0));
+    const hint = g.currentHint();
+    $('hint').classList.toggle('hidden', !hint);
+    if (hint) this.setText('hint', hint);
+
     $('fps').classList.toggle('hidden', !state.admin.fps);
+    $('buildBar').classList.toggle('hidden', !g.build);
+    if (g.build) {
+      const def = g.build.type === 'demolish' ? { name: 'Снос', icon: '🧨' } : BUILDINGS[g.build.type];
+      this.setText('bName', `${def.icon} ${def.name}` + (g.build.type === 'demolish' ? ' — нажми на постройку' : ` · $${fmt(g.buildPrice(g.build.type))}`));
+      $('bRot').classList.toggle('hidden', !(BUILDINGS[g.build.type] && BUILDINGS[g.build.type].rotate));
+      $('bOk').classList.toggle('hidden', g.build.type === 'demolish');
+    }
     this.refreshTools(now);
 
     if (this.panel && now - (this.lastPanelRefresh || 0) > 0.6 && this.last.panelMoney !== Math.floor(state.money)) {
@@ -103,9 +112,7 @@ export class UI {
     }
   }
 
-  // ---------- уведомления ----------
   toast(text, kind = 'info', color) {
-    // не повторять одно и то же сообщение подряд
     const first = this.toastsEl.firstChild;
     if (first && first.dataset.t === text && !first.classList.contains('out')) return;
     const el = document.createElement('div');
@@ -114,12 +121,11 @@ export class UI {
     el.innerHTML = text;
     el.dataset.t = text;
     this.toastsEl.prepend(el);
-    while (this.toastsEl.children.length > 4) this.toastsEl.lastChild.remove();
-    setTimeout(() => el.classList.add('out'), 2600);
-    setTimeout(() => el.remove(), 3100);
+    while (this.toastsEl.children.length > 3) this.toastsEl.lastChild.remove();
+    setTimeout(() => el.classList.add('out'), 2800);
+    setTimeout(() => el.remove(), 3300);
   }
 
-  // всплывающий текст над точкой мира
   float(text, sx, sy, color = '#ffe14d') {
     let el = this.floatPool.pop();
     if (!el) { el = document.createElement('div'); el.className = 'float'; }
@@ -134,17 +140,14 @@ export class UI {
     setTimeout(() => { el.remove(); this.floatPool.push(el); }, 1000);
   }
 
-  detector(strength, dist, range) {
+  detector(on, strength, dist, range) {
     const el = $('detMeter');
-    el.classList.remove('hidden');
+    el.classList.toggle('hidden', !on);
+    if (!on) return;
     const pct = Math.round(strength * 100);
     $('detFill').style.width = pct + '%';
     $('detFill').style.background = `hsl(${(1 - strength) * 220}, 90%, 55%)`;
-    $('detText').textContent = strength <= 0
-      ? `Нет сигнала (дальность ${range.toFixed(1)} м)`
-      : `Сигнал ${pct}% — игла в ~${dist.toFixed(1)} м`;
-    clearTimeout(this.detTimer);
-    this.detTimer = setTimeout(() => el.classList.add('hidden'), 3500);
+    this.setText('detText', strength <= 0 ? `📡 Нет сигнала (дальность ${range.toFixed(1)} м)` : `📡 Сигнал ${pct}% — игла в ~${dist.toFixed(1)} м`);
   }
 
   // ---------- панели ----------
@@ -165,9 +168,9 @@ export class UI {
     this.last.panelMoney = Math.floor(state.money);
     const body = $('panelBody');
     const scroll = body.scrollTop;
-    if (this.panel === 'shop') { $('panelTitle').textContent = '🛒 Магазин'; body.innerHTML = this.shopHtml(); }
-    else if (this.panel === 'needles') { $('panelTitle').textContent = '📍 Коллекция игл'; body.innerHTML = this.needlesHtml(); }
-    else if (this.panel === 'admin') { $('panelTitle').textContent = '⚙️ Админ-меню'; body.innerHTML = this.adminHtml(); }
+    const titles = { build: '🏗️ Стройка', shop: '🛒 Магазин', needles: '🪡 Иглы', admin: '⚙️ Админ-меню' };
+    $('panelTitle').textContent = titles[this.panel] || '';
+    body.innerHTML = this[this.panel + 'Html']();
     body.scrollTop = scroll;
   }
 
@@ -179,41 +182,47 @@ export class UI {
     </div>`;
   }
 
+  buildHtml() {
+    const g = this.game;
+    let h = `<div class="bal">Баланс: <b>$${fmt(state.money)}</b>. Выбери постройку, потом нажимай на землю, чтобы поставить её.</div>`;
+    for (const t of BUILD_ORDER) {
+      const d = BUILDINGS[t];
+      const price = g.buildPrice(t);
+      const count = g.buildings.list.filter(b => b.type === t).length;
+      const maxed = d.max && count >= d.max;
+      h += this.card({
+        icon: d.icon, name: `${d.name} <span class="lvl">${count ? `есть: ${count}` : ''}</span>`, desc: d.desc,
+        btn: maxed ? 'Есть' : `$${fmt(price)}`, action: `build:${t}`, disabled: maxed || state.money < price,
+      });
+    }
+    h += this.card({ icon: '🧨', name: 'Снос', desc: 'Убрать постройку. Возвращается половина цены.', btn: 'Выбрать', action: 'build:demolish' });
+    return h;
+  }
+
   shopHtml() {
-    const tabs = [['tools', 'Инструменты'], ['devices', 'Устройства'], ['upgrades', 'Улучшения']];
+    const tabs = [['tools', 'Инструменты'], ['upgrades', 'Улучшения']];
     let h = `<div class="tabs">${tabs.map(([k, n]) => `<button class="tab ${this.shopTab === k ? 'on' : ''}" data-act="tab:${k}">${n}</button>`).join('')}</div>`;
     h += `<div class="bal">Баланс: <b>$${fmt(state.money)}</b> · Доход x${incomeMult().toFixed(2)}</div>`;
     if (this.shopTab === 'tools') {
       for (const id of TOOL_ORDER) {
         const t = TOOLS[id];
-        if (id === 'hand') continue;
+        if (!t.price) continue;
         const owned = state.owned[id];
         h += this.card({
           icon: t.icon, name: t.name, desc: t.desc + (COOLDOWNS[id] ? ` Перезарядка ${COOLDOWNS[id]} с.` : ''),
-          btn: owned ? 'Куплено' : `$${fmt(t.price)}`, action: `buy:${id}`, disabled: owned || state.money < t.price,
-          cls: owned ? 'owned' : '',
-        });
-      }
-    } else if (this.shopTab === 'devices') {
-      for (const d of Object.values(DEVICES)) {
-        const owned = state.owned[d.id];
-        const locked = d.requires && !state.owned[d.requires];
-        h += this.card({
-          icon: d.icon, name: d.name, desc: d.desc + (locked ? ` <i>Сначала купите ${DEVICES[d.requires].name}.</i>` : ''),
-          btn: owned ? 'Куплено' : `$${fmt(d.price)}`, action: `buy:${d.id}`, disabled: owned || locked || state.money < d.price,
-          cls: owned ? 'owned' : '',
+          btn: owned ? 'Куплено' : `$${fmt(t.price)}`, action: `buy:${id}`, disabled: owned || state.money < t.price, cls: owned ? 'owned' : '',
         });
       }
     } else {
       for (const [key, u] of Object.entries(UPGRADES)) {
         const lvl = state.upgrades[key];
-        const locked = u.req && !state.owned[u.req];
+        const locked = u.req && !this.game.hasReq(u.req);
         const max = lvl >= u.max;
         const cost = upgradeCost(key, lvl);
         const next = max ? '' : ` → <b>${u.fmt(u.value(lvl + 1))}</b>`;
         h += this.card({
           icon: u.icon, name: `${u.name} <span class="lvl">ур. ${lvl}/${u.max}</span>`,
-          desc: locked ? `<i>Нужно: ${(TOOLS[u.req] || DEVICES[u.req]).name}</i>` : '',
+          desc: locked ? `<i>Нужно: ${(TOOLS[u.req] || BUILDINGS[u.req]).name}</i>` : '',
           info: `${u.fmt(u.value(lvl))}${next}`,
           btn: max ? 'МАКС' : `$${fmt(cost)}`, action: `up:${key}`, disabled: locked || max || state.money < cost,
         });
@@ -227,33 +236,29 @@ export class UI {
   }
 
   needlesHtml() {
-    const list = state.needles.slice().sort((a, b) => needleScore(b) - needleScore(a));
-    const best = list[0];
-    let h = '';
-    if (best) {
-      const r = RARITIES[best.r];
-      h += `<div class="best-card" style="border-color:${r.color}">
-        <div>🏆 Лучшая игла (выбрана автоматически)</div>
-        <div class="bn" style="color:${r.color}">${r.name} · качество ${best.q}%</div>
-        <div>Бонус к доходу: <b>+${Math.round(needleScore(best) * 100)}%</b></div>
-      </div>`;
-      h += `<button class="wide" data-act="sellworse" ${list.length < 2 ? 'disabled' : ''}>Продать все, кроме лучшей</button>`;
-    } else {
-      h += `<p class="empty">Пока нет игл. Разгребай стог и ищи!</p>`;
-    }
-    h += `<div class="rar-legend">${RARITIES.map(r => `<span style="color:${r.color}">● ${r.name} +${Math.round(r.bonus * 100)}%</span>`).join('')}</div>`;
-    for (const n of list) {
+    const g = this.game;
+    const list = state.carried.slice().sort((a, b) => needleScore(b) - needleScore(a));
+    const found = state.stackNeedles - g.needles.hiddenCount();
+    let h = `<div class="best-card">
+      <div><b>Стог №${state.stackLevel}</b>: найдено игл ${found} из ${state.stackNeedles}, переплавлено ${state.meltedThisStack} из ${state.stackNeedles}</div>
+      <div class="prog"><div style="width:${(state.meltedThisStack / Math.max(1, state.stackNeedles)) * 100}%"></div></div>
+      <div>${state.hasLighter ? '🔥 Зажигалка готова! Подожги стог.' : 'Переплавь в котле ВСЕ иглы стога — получишь зажигалку и сможешь сжечь стог.'}</div>
+      <div>Постоянный бонус от переплавки: <b>+${Math.round(state.meltBonus * 100)}%</b> к доходу</div>
+      ${state.bestEver ? `<div>Лучшая найденная: <b style="color:${RARITIES[state.bestEver.r].color}">${RARITIES[state.bestEver.r].name} ${state.bestEver.q}%</b></div>` : ''}
+    </div>`;
+    h += `<div class="rar-legend">${RARITIES.map(r => `<span style="color:${r.color}">● ${r.name}</span>`).join('')}</div>`;
+    if (!list.length) h += `<p class="empty">В инвентаре нет игл. Найди их в стоге!</p>`;
+    else h += `<p class="cd2">При себе (лучшие сверху — сравниваются автоматически). Отнеси в котёл 🫕:</p>`;
+    list.forEach((n, i) => {
       const r = RARITIES[n.r];
-      const isBest = n === best;
-      const diff = best && !isBest ? Math.round((needleScore(n) - needleScore(best)) * 100) : 0;
-      h += `<div class="nrow ${isBest ? 'isbest' : ''}">
+      h += `<div class="nrow ${i === 0 ? 'isbest' : ''}">
         <span class="ndot" style="background:${r.color}"></span>
         <span class="nname" style="color:${r.color}">${r.name}</span>
         <span class="nq">${n.q}%</span>
-        <span class="nb">${isBest ? '★ лучшая' : `${diff}%`}</span>
-        <button class="sell" data-act="sell:${n.id}">$${fmt(needleValue(n))}</button>
+        <span class="nb">${i === 0 ? '★ лучшая' : ''}</span>
+        <span class="nv">+$${fmt(meltValueOf(n))} · +${(meltBonusOf(n) * 100).toFixed(1)}%</span>
       </div>`;
-    }
+    });
     return h;
   }
 
@@ -268,11 +273,17 @@ export class UI {
         <button data-act="adm:money100k">+ $100 000</button>
         <button data-act="adm:money10m">+ $10 000 000</button>
         <button data-act="adm:basket">Заполнить корзину</button>
-        <button data-act="adm:unlock">Открыть всё</button>
+        <button data-act="adm:unlock">Все инструменты</button>
         <button data-act="adm:maxup">Макс. улучшения</button>
         <button data-act="adm:reveal">Выбросить все иглы</button>
         <button data-act="adm:collect">Собрать все иглы</button>
+        <button data-act="adm:meltall">Переплавить всё</button>
+        <button data-act="adm:lighter">Дать зажигалку</button>
+        <button data-act="adm:burn">Сжечь стог</button>
         <button data-act="adm:newstack">Новый стог</button>
+        <button data-act="adm:tpTop">Телепорт на стог</button>
+        <button data-act="adm:tpHome">Телепорт к котлу</button>
+        <button data-act="adm:tpNeedle">Телепорт к игле</button>
         <button data-act="adm:cd">Сбросить перезарядки</button>
       </div>
       <label class="row"><input type="checkbox" data-set="adm:showNeedles" ${a.showNeedles ? 'checked' : ''}> Видеть иглы сквозь сено</label>
@@ -284,11 +295,11 @@ export class UI {
         ${RARITIES.map(r => `<button class="chip" style="border-color:${r.color};color:${r.color}" data-act="adm:give:${r.id}">${r.name}</button>`).join('')}
       </div>
       <div class="adm-list"><b>Спрятанные иглы (${hidden.length}):</b>
-        ${hidden.map(n => `<div style="color:${RARITIES[n.r].color}">● ${RARITIES[n.r].name} ${n.q}% — x ${n.pos.x.toFixed(1)}, y ${n.pos.y.toFixed(1)}, z ${n.pos.z.toFixed(1)}</div>`).join('') || '—'}
+        ${hidden.map(n => `<div style="color:${RARITIES[n.r].color}">● ${RARITIES[n.r].name} ${n.q}% — x ${n.pos.x.toFixed(1)}, высота ${n.pos.y.toFixed(1)}, z ${n.pos.z.toFixed(1)}</div>`).join('') || '—'}
       </div>
-      <div class="adm-list">Статистика: сена продано ${fmt(state.stats.hay)}, игл найдено ${state.stats.needles}, стогов ${state.stats.stacks}, заработано $${fmt(state.stats.earned)}<br>
-      ${MACHINE_NAME}: ${state.owned.machine ? `бак ${Math.floor(g.machine.hay)}/${g.machine.capacity}, ${state.owned.dock ? 'подключён к конвейеру' : 'НЕ подключён'}` : 'не куплен'}<br>
-      Качество графики: ${g.pixelRatio.toFixed(2)}</div>
+      <div class="adm-list">Пучков всего ${g.stack.total}, осталось ${g.stack.remaining}, рисуется ${g.stack.visCount}.<br>
+      Соломы продано ${fmt(state.stats.straws)}, игл найдено ${state.stats.needles}, переплавлено ${state.stats.melted}, стогов сожжено ${state.stats.stacks}, заработано $${fmt(state.stats.earned)}<br>
+      Сеноедов: ${g.buildings.docks.length}. Качество графики: ${g.pixelRatio.toFixed(2)}</div>
       <button class="wide danger" data-act="adm:reset">Сбросить весь прогресс</button>
     `;
   }
@@ -301,21 +312,16 @@ export class UI {
     if (cmd === 'tab') this.shopTab = arg;
     else if (cmd === 'buy') g.buy(arg);
     else if (cmd === 'up') g.upgrade(arg);
-    else if (cmd === 'sell') g.sellNeedle(+arg);
-    else if (cmd === 'sellworse') g.sellWorse();
-    else if (cmd === 'adm') g.admin(arg, arg2);
-    this.render();
+    else if (cmd === 'build') { g.buildStart(arg); this.close(); return; }
+    else if (cmd === 'adm') { if (g.admin(arg, arg2) === 'close') { this.close(); return; } }
+    if (this.panel) this.render();
   }
 
   onPanelChange(e) {
-    const key = e.target.dataset.set;
-    if (!key) return;
-    if (key.startsWith('adm:')) {
-      const k = key.slice(4);
-      state.admin[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
-    } else {
-      state.settings[key] = e.target.checked;
-    }
+    const k = e.target.dataset.set;
+    if (!k) return;
+    if (k.startsWith('adm:')) state.admin[k.slice(4)] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
+    else state.settings[k] = e.target.checked;
     this.game.save();
   }
 }

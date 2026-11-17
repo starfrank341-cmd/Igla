@@ -1,24 +1,31 @@
 // Состояние игрока + сохранение в localStorage.
 import { GAME_VERSION, UPGRADES, RARITIES } from './config.js';
 
-const SAVE_KEY = 'igla_save_v1';
+const SAVE_KEY = 'igla_save_v2';
 
 function freshState() {
   const upgrades = {};
   for (const k of Object.keys(UPGRADES)) upgrades[k] = 0;
   return {
     v: GAME_VERSION,
-    money: 0,
-    basket: 0,            // сена в корзине
+    money: 150,
+    basket: 0,              // соломинок в корзине
     tool: 'hand',
-    owned: { hand: true }, // купленные инструменты/устройства
+    owned: { hand: true },  // купленные инструменты
     upgrades,
-    needles: [],          // коллекция: {id, r, q, t}
-    equipped: null,       // id лучшей иглы (выбирается автоматически)
+    carried: [],            // найденные, но не переплавленные иглы {id, r, q}
     nextNeedleId: 1,
-    machineHay: 0,
-    stats: { hay: 0, needles: 0, stacks: 0, earned: 0 },
-    stack: null,          // сохранённый стог
+    meltBonus: 0,           // постоянный бонус к доходу от переплавки
+    bestEver: null,         // лучшая найденная игла {r, q}
+    stackLevel: 1,
+    stackNeedles: 0,        // сколько игл спрятано в текущем стоге
+    meltedThisStack: 0,
+    hasLighter: false,
+    buildings: null,        // [{t, x, z, d, s}]
+    harvestersBuilt: 0,
+    player: null,           // {x, y, z}
+    stats: { straws: 0, needles: 0, stacks: 0, earned: 0, melted: 0 },
+    stack: null,
     settings: { sound: true, vibro: true },
     admin: { showNeedles: false, timeScale: 1, fps: false },
   };
@@ -33,11 +40,7 @@ export function loadState() {
     const data = JSON.parse(raw);
     const base = freshState();
     Object.assign(state, base, data);
-    state.upgrades = Object.assign(base.upgrades, data.upgrades || {});
-    state.owned = Object.assign(base.owned, data.owned || {});
-    state.stats = Object.assign(base.stats, data.stats || {});
-    state.settings = Object.assign(base.settings, data.settings || {});
-    state.admin = Object.assign(base.admin, data.admin || {});
+    for (const k of ['upgrades', 'owned', 'stats', 'settings', 'admin']) state[k] = Object.assign(base[k], data[k] || {});
     return true;
   } catch (e) {
     console.warn('load failed', e);
@@ -45,11 +48,8 @@ export function loadState() {
   }
 }
 
-export function saveState(stackSnapshot) {
-  try {
-    if (stackSnapshot) state.stack = stackSnapshot;
-    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
-  } catch (e) { /* хранилище недоступно — играем без сохранения */ }
+export function saveState() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* без сохранения */ }
 }
 
 export function resetState() {
@@ -61,25 +61,12 @@ export function resetState() {
 
 export const up = key => UPGRADES[key].value(state.upgrades[key] || 0);
 
-// Сила иглы для автоматического сравнения: бонус редкости * качество
+// Сила иглы для автоматического сравнения
 export function needleScore(n) {
-  return RARITIES[n.r].bonus * (0.5 + n.q / 200);
+  return (n.r + 1) * 100 + n.q;
 }
 
-export function bestNeedle() {
-  let best = null, bs = -1;
-  for (const n of state.needles) {
-    const s = needleScore(n);
-    if (s > bs) { bs = s; best = n; }
-  }
-  return best;
-}
-
-export function incomeMult() {
-  const b = state.needles.find(n => n.id === state.equipped);
-  return 1 + (b ? needleScore(b) : 0);
-}
-
-export function hayValue() {
-  return up('hayPrice') * incomeMult();
-}
+export function incomeMult() { return 1 + state.meltBonus; }
+export function strawValue() { return up('hayPrice') * incomeMult(); }
+export function meltBonusOf(n) { return RARITIES[n.r].melt * (0.5 + n.q / 100); }
+export function meltValueOf(n) { return Math.round(RARITIES[n.r].value * (0.5 + n.q / 100)); }

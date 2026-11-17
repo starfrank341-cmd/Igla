@@ -16,24 +16,37 @@
   <div id="hud">
     <div class="top">
       <div class="pill money">💰 <span id="money">$0</span></div>
-      <div class="pill" id="basketPill">🧺 <span id="basket">0/10</span></div>
-      <div class="pill">🌾 <span id="stackPct">100%</span></div>
-      <div class="pill" title="Спрятано игл">📍 <span id="needleLeft">0</span></div>
-      <div class="pill mult" title="Множитель дохода от лучшей иглы">⭐ <span id="multVal">x1.00</span></div>
+      <div class="pill" id="basketPill">🧺 <span id="basket">0/30</span></div>
+      <div class="pill" title="Найдено игл в этом стоге">📍 <span id="needleFound">0/0</span></div>
+      <div class="pill hidden" id="carriedPill" title="Игл при себе">🪡 <span id="carried">0</span></div>
+      <div class="pill" title="Осталось соломы">🌾 <span id="stackPct">100%</span></div>
+      <div class="pill mult" title="Множитель дохода">⭐ <span id="multVal">x1.00</span></div>
     </div>
+    <div id="lvl" class="lvl-badge">Стог №1</div>
     <div id="fps" class="hidden"></div>
+    <button id="hint" class="hidden"></button>
     <button id="scanAlert" class="hidden"></button>
-    <button id="newStackBtn" class="hidden">🌾 Все иглы найдены! Новый стог</button>
     <div id="detMeter" class="hidden"><div class="det-bar"><div id="detFill"></div></div><div id="detText"></div></div>
     <div id="toasts"></div>
     <div id="floats"></div>
+    <div id="joy"><div id="knob"></div></div>
+
+    <div id="buildBar" class="hidden">
+      <div id="bName"></div>
+      <div class="bb">
+        <button id="bRot">⟳ Повернуть</button>
+        <button id="bOk">✔ Построить</button>
+        <button id="bCancel">✕</button>
+      </div>
+    </div>
 
     <div class="bottom">
       <div id="tools"></div>
       <div class="menu-row">
+        <button id="btnBuild">🏗️ Стройка</button>
         <button id="btnShop">🛒 Магазин</button>
-        <button id="btnCol">📍 Иглы</button>
-        <button id="btnAdmin" class="admin">⚙️ Админ</button>
+        <button id="btnCol">🪡 Иглы</button>
+        <button id="btnAdmin" class="admin">⚙️</button>
       </div>
     </div>
   </div>

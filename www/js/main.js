@@ -1,55 +1,63 @@
-// Точка входа: игровой цикл, обработка нажатий, экономика.
+// Точка входа: игровой цикл, взаимодействия, стройка, экономика.
 import * as THREE from '../vendor/three.module.min.js';
-import { RARITIES, TOOLS, DEVICES, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME } from './config.js';
-import { state, loadState, saveState, resetState, up, needleScore, bestNeedle, hayValue } from './state.js';
+import { RARITIES, TOOLS, BUILDINGS, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, PLAYER, DIRS, needlesForLevel } from './config.js';
+import { state, loadState, saveState, resetState, up, needleScore, strawValue, meltBonusOf, meltValueOf } from './state.js';
 import { createWorld } from './world.js';
 import { Haystack } from './haystack.js';
 import { Needles, rollQuality } from './needles.js';
-import { Conveyor } from './conveyor.js';
-import { Machine } from './machine.js';
-import { CameraRig } from './input.js';
-import { UI, fmt, needleValue } from './ui.js';
+import { Buildings } from './buildings.js';
+import { Player } from './player.js';
+import { Controls } from './input.js';
+import { UI, fmt } from './ui.js';
 import { sfx, vibrate } from './audio.js';
 
 const canvas = document.getElementById('c');
-const { renderer, scene, camera, ground } = createWorld(canvas);
-const rig = new CameraRig(camera, canvas);
+const { renderer, scene, camera } = createWorld(canvas);
+const controls = new Controls(camera, canvas, document.getElementById('joy'), document.getElementById('knob'));
 const stack = new Haystack(scene);
 const needles = new Needles(scene, stack);
-const conveyor = new Conveyor(scene);
-const machine = new Machine(scene);
-const scanner = makeScannerTower(scene);
+const buildings = new Buildings(scene, stack);
+const player = new Player(scene);
 const fx = makeFx(scene);
+const straws = makeStrawFx(scene);
 
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const tmpV = new THREE.Vector3();
-const tmpV2 = new THREE.Vector3();
+const focus = new THREE.Vector3();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const hits = [];
 
-let time = 0;
-let stackDoneT = -1;
-let saveT = 0;
+let time = 0, saveT = 0, detBeepT = 0;
+const meltQueue = [];
+let meltT = 0;
 
 const game = {
-  stack, needles, machine, conveyor, camera,
+  stack, needles, buildings, player, camera,
   cooldowns: {},
   xrayUntil: 0,
+  build: null, // {type, x, z, dir}
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   maxPixelRatio: Math.min(window.devicePixelRatio || 1, 2),
 
   xrayActive() { return time < this.xrayUntil; },
+  hasBuilding(t) { return buildings.list.some(b => b.type === t); },
+  hasReq(r) { return TOOLS[r] ? !!state.owned[r] : this.hasBuilding(r); },
 
   toolPressed(id) {
     sfx.unlock();
+    if (id === 'lighter') {
+      if (!state.hasLighter) return;
+      state.tool = 'lighter';
+      ui.toast('🔥 Нажми на стог, чтобы поджечь его!', 'info');
+      return;
+    }
     if (!state.owned[id]) {
       const t = TOOLS[id];
-      ui.toast(`${t.icon} ${t.name} — купите в магазине за $${fmt(t.price)}`, 'info');
+      ui.toast(`${t.icon} ${t.name} — купи в магазине за $${fmt(t.price)}`, 'info');
       return;
     }
     if (id === 'xray') {
-      // рентген включается сразу, без выбора цели
       if (this.cooldowns.xray > time) { sfx.error(); return; }
       this.xrayUntil = time + up('xray');
       this.cooldowns.xray = time + COOLDOWNS.xray;
@@ -62,15 +70,13 @@ const game = {
   },
 
   buy(id) {
-    const item = TOOLS[id] || DEVICES[id];
-    if (!item || state.owned[id] || state.money < item.price) { sfx.error(); return; }
-    if (item.requires && !state.owned[item.requires]) { sfx.error(); return; }
-    state.money -= item.price;
+    const t = TOOLS[id];
+    if (!t || !t.price || state.owned[id] || state.money < t.price) { sfx.error(); return; }
+    state.money -= t.price;
     state.owned[id] = true;
+    state.tool = id === 'xray' ? state.tool : id;
     sfx.buy();
-    ui.toast(`Куплено: ${item.icon} ${item.name}`, 'good');
-    if (TOOLS[id] && id !== 'xray') state.tool = id;
-    applyOwned();
+    ui.toast(`Куплено: ${t.icon} ${t.name}`, 'good');
     this.save();
   },
 
@@ -78,317 +84,384 @@ const game = {
     const u = UPGRADES[key];
     const lvl = state.upgrades[key];
     const cost = upgradeCost(key, lvl);
-    if (lvl >= u.max || state.money < cost || (u.req && !state.owned[u.req])) { sfx.error(); return; }
+    if (lvl >= u.max || state.money < cost || (u.req && !this.hasReq(u.req))) { sfx.error(); return; }
     state.money -= cost;
     state.upgrades[key]++;
     sfx.buy();
-    applyOwned();
     this.save();
   },
 
-  sellNeedle(id) {
-    const i = state.needles.findIndex(n => n.id === id);
-    if (i < 0) return;
-    const n = state.needles[i];
-    state.money += needleValue(n);
-    state.needles.splice(i, 1);
-    sfx.coin();
-    autoEquip();
+  // ---------- стройка ----------
+  buildPrice(t) {
+    const d = BUILDINGS[t];
+    if (!d) return 0;
+    if (d.priceMult) return Math.round(d.price * Math.pow(d.priceMult, buildings.list.filter(b => b.type === t).length));
+    return d.price;
+  },
+
+  buildStart(type) {
+    const h = player.heading;
+    this.build = { type, x: Math.round(player.pos.x + Math.cos(h) * 2), z: Math.round(player.pos.z + Math.sin(h) * 2), dir: 0 };
+    const a = Math.atan2(this.build.z, this.build.x); // по умолчанию — от стога
+    this.build.dir = ((Math.round(a / (Math.PI / 2)) % 4) + 4) % 4;
+    state.tool = 'hand';
+    ui.toast(type === 'demolish' ? '🧨 Нажми на постройку, чтобы снести её' : '🏗️ Нажми на землю — выбрать место, ещё раз туда же или ✔ — построить. ⟳ — повернуть', 'info');
+  },
+  buildRotate() { if (this.build) { this.build.dir = (this.build.dir + 1) & 3; sfx.pick(); } },
+  buildCancel() { this.build = null; buildings.setGhost(null); },
+  buildConfirm() {
+    const b = this.build;
+    if (!b || b.type === 'demolish') return;
+    const price = this.buildPrice(b.type);
+    if (state.money < price) { sfx.error(); ui.toast('Не хватает денег', 'warn'); return; }
+    if (!buildings.canPlace(b.type, b.x, b.z)) { sfx.error(); ui.toast('Сюда нельзя: занято или слишком близко к стогу', 'warn'); return; }
+    state.money -= price;
+    buildings.place(b.type, b.x, b.z, b.dir);
+    sfx.build();
+    if (b.type === 'conveyor') { b.x += DIRS[b.dir][0]; b.z += DIRS[b.dir][1]; } // следующий — по ходу ленты
+    else { ui.toast(`Построено: ${BUILDINGS[b.type].icon} ${BUILDINGS[b.type].name}`, 'good'); this.buildCancel(); }
     this.save();
   },
 
-  sellWorse() {
-    const best = bestNeedle();
-    let sum = 0;
-    state.needles = state.needles.filter(n => {
-      if (n === best) return true;
-      sum += needleValue(n);
-      return false;
-    });
-    state.money += sum;
-    if (sum) { sfx.coin(); ui.toast(`Продано игл на $${fmt(sum)}`, 'good'); }
-    autoEquip();
-    this.save();
+  // ---------- подсказки ----------
+  currentHint() {
+    if (this.build || stack.fire) return null;
+    if (state.hasLighter) return '🔥 Зажигалка готова! Нажми здесь, затем на стог';
+    if (state.carried.length) return `🫕 Игл при себе: ${state.carried.length}. Нажми — отнесём в котёл`;
+    if (state.basket >= up('basket')) return '🧺 Корзина полна! Нажми — отнесём в скупку';
+    return null;
+  },
+  hintAction() {
+    if (state.hasLighter) { this.toolPressed('lighter'); return; }
+    if (state.carried.length) {
+      const c = buildings.list.find(b => b.type === 'cauldron');
+      if (c) walkToBuilding(c);
+      return;
+    }
+    if (state.basket > 0) {
+      let best = null, bd = Infinity;
+      for (const b of buildings.list) {
+        if (b.type !== 'seller' && b.type !== 'conveyor') continue;
+        const d = Math.hypot(b.cx - player.pos.x, b.cz - player.pos.z);
+        if (d < bd) { bd = d; best = b; }
+      }
+      if (best) walkToBuilding(best);
+    }
   },
 
-  newStack(manual) {
-    // иглы, лежащие на земле, собираются автоматически
-    for (const n of needles.list) if (n.state === 'ground' || n.state === 'flying') addNeedleToCollection(n, true);
-    needles.clear();
+  goToGroundNeedle() {
+    let best = null, bd = Infinity;
+    for (const n of needles.list) if (n.state === 'ground') { const d = player.distTo(n.pos); if (d < bd) { bd = d; best = n; } }
+    if (best) walkToNeedle(best);
+  },
+
+  newStack() {
     stack.generate((Math.random() * 1e9) | 0);
-    needles.spawnForStack(up('needles'), state.upgrades.luck);
-    state.stats.stacks++;
-    stackDoneT = -1;
-    if (manual) ui.toast('🌾 Новый стог! Иглы спрятаны заново.', 'good');
+    needles.clear();
+    state.stackNeedles = needles.spawnForStack(needlesForLevel(state.stackLevel), state.upgrades.luck, state.stackLevel);
+    state.meltedThisStack = 0;
+    for (const d of buildings.docks) { d.vehicle.col = null; d.vehicle.mode = 'idle'; }
+    if (Math.hypot(player.pos.x, player.pos.z) < 11) player.pos.set(13, 0, 3);
     this.save();
-  },
-
-  focusGroundNeedle() {
-    const n = needles.list.find(n => n.state === 'ground');
-    if (!n) return;
-    rig.yaw = Math.atan2(n.to.z, n.to.x);
-    rig.vyaw = 0;
-    rig.pitch = Math.max(rig.pitch, 0.7);
   },
 
   admin(cmd, arg) {
     switch (cmd) {
       case 'money1k': state.money += 1000; break;
-      case 'money100k': state.money += 100000; break;
+      case 'money100k': state.money += 1e5; break;
       case 'money10m': state.money += 1e7; break;
       case 'basket': state.basket = up('basket'); break;
-      case 'unlock':
-        for (const k of Object.keys(TOOLS)) state.owned[k] = true;
-        for (const k of Object.keys(DEVICES)) state.owned[k] = true;
-        break;
+      case 'unlock': for (const k of Object.keys(TOOLS)) if (TOOLS[k].price) state.owned[k] = true; break;
       case 'maxup':
-        for (const k of Object.keys(TOOLS)) state.owned[k] = true;
-        for (const k of Object.keys(DEVICES)) state.owned[k] = true;
+        for (const k of Object.keys(TOOLS)) if (TOOLS[k].price) state.owned[k] = true;
         for (const [k, u] of Object.entries(UPGRADES)) state.upgrades[k] = u.max;
         break;
       case 'reveal': needles.revealAll(); break;
       case 'collect':
         needles.revealAll();
-        for (const n of needles.list) if (n.state !== 'collecting') needles.collect(n, collectTarget());
+        for (const n of needles.list) needles.collect(n, player.hand);
+        return 'close';
+      case 'meltall':
+        while (state.carried.length) meltNeedle(state.carried.pop());
         break;
-      case 'newstack': this.newStack(true); break;
-      case 'cd': this.cooldowns = {}; break;
-      case 'give': {
-        const n = { r: +arg, q: rollQuality(state.upgrades.luck) };
-        addNeedleToCollection(n);
-        break;
+      case 'lighter': state.hasLighter = true; state.tool = 'lighter'; return 'close';
+      case 'burn': state.hasLighter = false; state.tool = 'hand'; stack.ignite(new THREE.Vector3(0, 1, 0)); sfx.fire(); return 'close';
+      case 'newstack': this.newStack(); return 'close';
+      case 'tpTop': player.pos.set(0.3, stack.heightAt(0.3, 0) + 0.5, 0); return 'close';
+      case 'tpHome': { const c = buildings.list.find(b => b.type === 'cauldron'); if (c) player.pos.set(c.cx + 1.5, 0, c.cz); return 'close'; }
+      case 'tpNeedle': {
+        const n = needles.list.find(n => n.state === 'hidden');
+        if (n) player.pos.set(n.pos.x + 0.6, stack.heightAt(n.pos.x + 0.6, n.pos.z) + 0.3, n.pos.z);
+        return 'close';
       }
+      case 'cd': this.cooldowns = {}; break;
+      case 'give': addNeedle({ r: +arg, q: rollQuality(state.upgrades.luck) }); break;
       case 'reset':
         if (!confirm('Сбросить весь прогресс?')) return;
         resetState();
-        applyOwned();
-        machine.hay = 0;
-        this.newStack(false);
-        ui.close();
+        buildings.clearAll();
+        meltQueue.length = 0;
+        setupNewGame();
         ui.toast('Прогресс сброшен', 'info');
-        break;
+        return 'close';
     }
-    applyOwned();
     this.save();
   },
 
   save() {
-    state.machineHay = machine.hay;
-    const snap = stack.snapshot();
-    snap.needles = needles.snapshot();
-    saveState(snap);
+    state.buildings = buildings.serialize();
+    state.player = { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2) };
+    state.stack = { seed: stack.seed, data: stack.snapshot(), needles: needles.snapshot() };
+    saveState();
   },
 };
 
 const ui = new UI(game);
 
 // ---------- иглы ----------
-function autoEquip() {
-  const b = bestNeedle();
-  state.equipped = b ? b.id : null;
-}
-
-function addNeedleToCollection(n, silent) {
-  const prevBest = bestNeedle();
-  const rec = { id: state.nextNeedleId++, r: n.r, q: n.q, t: Date.now() };
-  state.needles.push(rec);
+function addNeedle(n) {
+  const rec = { id: state.nextNeedleId++, r: n.r, q: n.q, s: state.stackLevel };
+  const prevBest = state.carried.reduce((b, x) => (!b || needleScore(x) > needleScore(b) ? x : b), null);
+  state.carried.push(rec);
   state.stats.needles++;
-  autoEquip();
-  if (silent) return;
   const r = RARITIES[n.r];
-  // автоматическое сравнение с текущей лучшей
-  let cmp;
-  if (!prevBest) cmp = 'Первая игла! Экипирована автоматически.';
-  else if (needleScore(rec) > needleScore(prevBest)) {
-    cmp = `🏆 Лучше прежней (${RARITIES[prevBest.r].name} ${prevBest.q}%) — экипирована! Бонус +${Math.round(needleScore(rec) * 100)}%`;
-  } else {
-    cmp = `Слабее лучшей (${RARITIES[prevBest.r].name} ${prevBest.q}%): ${Math.round((needleScore(rec) - needleScore(prevBest)) * 100)}%`;
+  // автоматическое сравнение
+  let cmp = '';
+  if (!state.bestEver || needleScore(rec) > needleScore(state.bestEver)) {
+    cmp = state.bestEver ? '🏆 Лучшая из всех найденных! ' : 'Первая игла! ';
+    state.bestEver = { r: n.r, q: n.q };
+  } else if (prevBest) {
+    cmp = needleScore(rec) > needleScore(prevBest) ? 'Лучше остальных при себе. ' : `Слабее лучшей при себе (${RARITIES[prevBest.r].name} ${prevBest.q}%). `;
   }
-  ui.toast(`<b style="color:${r.color}">${r.name} игла</b> · качество ${n.q}%<br><small>${cmp}</small>`, 'needle', r.color);
+  ui.toast(`<b style="color:${r.color}">${r.name} игла</b> · качество ${n.q}%<br><small>${cmp}Отнеси в котёл 🫕</small>`, 'needle', r.color);
   sfx.needle(n.r);
   vibrate(n.r >= 3 ? [60, 40, 120] : 50);
 }
 
-needles.onCollected = n => addNeedleToCollection(n);
+function meltNeedle(n) {
+  const v = meltValueOf(n), b = meltBonusOf(n);
+  state.money += v;
+  state.meltBonus += b;
+  state.stats.melted++;
+  if (n.s === state.stackLevel) state.meltedThisStack = Math.min(state.stackNeedles, state.meltedThisStack + 1);
+  if (state.meltedThisStack >= state.stackNeedles && !state.hasLighter && stack.remaining > 0 && !stack.fire) {
+    state.hasLighter = true;
+    state.tool = 'lighter';
+    setTimeout(() => { ui.toast('🔥 Все иглы переплавлены — выплавлена ЗАЖИГАЛКА! Подожги стог.', 'good'); sfx.lighter(); vibrate([80, 50, 80, 50, 200]); }, 300);
+  }
+  return { v, b };
+}
+
+needles.onCollected = n => addNeedle(n);
 needles.onExposed = n => {
-  if (state.owned.scanner) {
+  sfx.reveal();
+  if (game.hasBuilding('scanner')) {
     const r = RARITIES[n.r];
     ui.toast(`🛰️ Сканер обнаружил: <b style="color:${r.color}">${r.name} игла</b>`, 'scan', r.color);
-    sfx.reveal();
-  } else {
-    sfx.reveal();
   }
 };
 
-function collectTarget() {
-  // точка "в руки" игрока — чуть ниже камеры
-  return tmpV2.copy(camera.position).lerp(rig.target, 0.25).add(tmpV.set(0, -1.2, 0)).clone();
-}
-
 // ---------- продажа ----------
-conveyor.onSold = hay => {
-  const money = hay * hayValue();
+buildings.onSell = (hay, b) => sell(hay, tmpV.set(b.cx, 2.4, b.cz));
+
+function sell(hay, worldPos) {
+  const money = hay * strawValue();
   state.money += money;
   state.stats.earned += money;
-  state.stats.hay += hay;
-  tmpV.set(conveyor.hitBox.max.x - 1.5, 2.6, 0).project(camera);
-  if (tmpV.z < 1) ui.float('+$' + fmt(Math.max(1, money)), (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight);
+  state.stats.straws += hay;
+  tmpV.copy(worldPos).project(camera);
+  if (tmpV.z < 1) ui.float('+$' + (money >= 10 ? fmt(money) : money.toFixed(1)), (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight);
   sfx.coin();
+}
+
+stack.onBurnedOut = () => {
+  const reward = 2000 * state.stackLevel;
+  state.money += reward;
+  state.stats.stacks++;
+  ui.toast(`🔥 Стог №${state.stackLevel} сгорел! Награда $${fmt(reward)}. Появился новый стог — игл в нём больше!`, 'good');
+  state.stackLevel++;
+  sfx.lighter();
+  setTimeout(() => game.newStack(), 1500);
 };
 
-machine.onEat = id => stack.remove(id, tmpV.copy(machine.group.position).setY(0.9));
-machine.onUnload = k => conveyor.add(k);
-
 // ---------- нажатия ----------
-rig.onTap = (x, y) => {
+function walkToBuilding(b) {
+  player.walkTo(b.cx, b.cz, b.size / 2 + 1.6, () => interactBuilding(b));
+}
+
+function walkToNeedle(n) {
+  player.walkTo(n.pos.x, n.pos.z, 1.2, () => { if (n.state === 'ground') needles.collect(n, player.hand); });
+}
+
+function nearBuilding(b) { return Math.hypot(b.cx - player.pos.x, b.cz - player.pos.z) <= b.size / 2 + 2.2; }
+
+controls.onTap = (x, y) => {
   sfx.unlock();
   ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const ray = raycaster.ray;
 
-  // 1) иглы на земле — самый щедрый радиус нажатия
+  if (game.build) return tapBuild(ray);
+
   const n = needles.pickScreen(x, y, camera, innerWidth, innerHeight);
-  if (n) { needles.collect(n, collectTarget()); return; }
+  if (n) {
+    if (player.dist3(n.mesh.position) <= 6) needles.collect(n, player.hand);
+    else walkToNeedle(n);
+    return;
+  }
 
-  // 2) ближайший объект по лучу
   const hay = stack.raycast(ray);
+  const bh = buildings.raycast(ray);
   const hayT = hay ? hay.t : Infinity;
-  const convPt = conveyor.hit(ray) ? ray.intersectBox(conveyor.hitBox, new THREE.Vector3()) : null;
-  const convT = convPt ? convPt.distanceTo(ray.origin) : Infinity;
-  const machT = machine.hit(ray) ? ray.origin.distanceTo(machine.group.position) : Infinity;
-  const minT = Math.min(hayT, convT, machT);
+  if (bh && bh.t < hayT) {
+    if (nearBuilding(bh.b)) interactBuilding(bh.b); else walkToBuilding(bh.b);
+    return;
+  }
 
-  if (convT === minT && convT < Infinity) return tapConveyor();
-  if (machT === minT && machT < Infinity) return tapMachine();
-
-  let point = null;
-  if (hay) point = ray.at(hay.t, new THREE.Vector3());
-  else if (ray.intersectPlane(groundPlane, tmpV)) point = tmpV.clone();
-  if (!point) return;
-
-  switch (state.tool) {
-    case 'hand': if (hay) takeHay([hay.id]); break;
-    case 'shovel': if (hay) {
-      const r = up('shovel');
-      stack.inSphere(point, r, hits);
-      fx.ring(point, r, 0xffd27a);
-      if (takeHay(hits.slice())) sfx.scoop();
-    } break;
-    case 'detector': useDetector(point); break;
-    case 'magnet': useMagnet(point); break;
+  if (hay) {
+    const point = ray.at(hay.t, new THREE.Vector3());
+    const act = () => useToolOnHay(hay.id, point);
+    if (state.tool === 'lighter' || state.tool === 'magnet') {
+      if (player.dist3(point) <= 9) act(); else player.walkTo(point.x, point.z, 7, act);
+    } else if (player.dist3(point) <= PLAYER.reach) act();
+    else player.walkTo(point.x, point.z, PLAYER.reach * 0.6, () => { if (stack.alive[hay.id]) act(); });
+    return;
+  }
+  if (ray.intersectPlane(groundPlane, tmpV)) {
+    player.walkTo(tmpV.x, tmpV.z, 0.15);
+    fx.ring(tmpV.clone(), 0.4, 0xffffff);
   }
 };
 
-function takeHay(ids) {
-  const cap = up('basket');
-  const free = cap - state.basket;
+function useToolOnHay(id, point) {
+  switch (state.tool) {
+    case 'lighter': {
+      if (!state.hasLighter) return;
+      state.hasLighter = false;
+      state.tool = 'hand';
+      stack.ignite(point);
+      sfx.fire();
+      ui.toast('🔥 Стог горит!', 'warn');
+      return;
+    }
+    case 'magnet': {
+      if (game.cooldowns.magnet > time) { sfx.error(); ui.toast(`🧲 Перезарядка: ${Math.ceil(game.cooldowns.magnet - time)} с`, 'warn'); return; }
+      const r = up('magnet');
+      fx.ring(point, r, 0x66aaff);
+      sfx.magnet();
+      const c = needles.pullInRadius(point, r);
+      game.cooldowns.magnet = time + COOLDOWNS.magnet;
+      ui.toast(c ? `🧲 Магнит вытянул игл: ${c}!` : '🧲 Рядом с этим местом игл нет', c ? 'good' : 'info');
+      return;
+    }
+    case 'shovel': {
+      stack.visibleInSphere(point, up('shovel'), hits);
+      fx.ring(point, up('shovel'), 0xffd27a);
+      takeStraws(hits.slice(), point, up('grab') * 2);
+      return;
+    }
+    default:
+      takeStraws([id], point, up('grab'));
+  }
+}
+
+// взять соломинки: perChunk из каждого пучка, общий лимит — свободное место в корзине
+function takeStraws(ids, point, perChunk) {
+  const free = up('basket') - state.basket;
   if (free <= 0) {
     sfx.full();
-    ui.toast('🧺 Корзина полна! Нажми на жёлтую воронку конвейера, чтобы продать сено.', 'warn');
-    return false;
-  }
-  const target = collectTarget();
-  let taken = 0;
-  for (const id of ids) {
-    if (taken >= free) break;
-    if (stack.remove(id, target)) taken++;
-  }
-  state.basket += taken;
-  if (taken) sfx.pick();
-  return taken > 0;
-}
-
-function tapConveyor() {
-  if (state.basket <= 0) {
-    ui.toast('Корзина пуста — собери сено со стога', 'info');
+    ui.toast('🧺 Корзина полна! Неси солому на конвейер или в скупку.', 'warn');
     return;
   }
-  conveyor.add(state.basket);
-  ui.toast(`⬇️ ${state.basket} сена на конвейере`, 'good');
-  state.basket = 0;
-  sfx.scoop();
-}
-
-function tapMachine() {
-  const cap = machine.capacity;
-  if (!state.owned.dock) {
-    if (machine.hay > 0) {
-      const free = up('basket') - state.basket;
-      const k = Math.min(free, Math.floor(machine.hay));
-      if (k > 0) {
-        machine.hay -= k; state.basket += k;
-        ui.toast(`🚜 Перегружено в корзину: ${k} сена. Купите «Стыковку с конвейером», чтобы ${MACHINE_NAME} продавал сам.`, 'info');
-        sfx.scoop();
-        if (machine.mode === 'full') machine.mode = 'seek';
-        return;
-      }
+  let left = free, total = 0;
+  const p = new THREE.Vector3();
+  for (const id of ids) {
+    if (left <= 0) break;
+    stack.chunkPos(id, p);
+    const got = stack.take(id, Math.min(perChunk, left));
+    if (got) { straws.spawn(p, Math.min(got, 4)); total += got; left -= got; }
+  }
+  // если хват больше, чем было в пучке — добираем из соседних
+  if (ids.length === 1 && total < perChunk && left > 0) {
+    stack.visibleInSphere(point, 0.6, hits);
+    for (const id of hits) {
+      const need = Math.min(perChunk - total, left);
+      if (need <= 0) break;
+      stack.chunkPos(id, p);
+      const got = stack.take(id, need);
+      if (got) { straws.spawn(p, Math.min(got, 3)); total += got; left -= got; }
     }
-    ui.toast(`🚜 ${MACHINE_NAME}: бак ${Math.floor(machine.hay)}/${cap}. Не подключён к конвейеру.`, 'info');
-  } else {
-    ui.toast(`🚜 ${MACHINE_NAME}: бак ${Math.floor(machine.hay)}/${cap}. Подключён — продаёт сам.`, 'info');
+  }
+  if (total) {
+    state.basket += total;
+    player.grab();
+    sfx.pick();
   }
 }
 
-let detBeepT = 0;
-function useDetector(point) {
-  const range = up('detector');
-  const d = needles.nearestHidden(point);
-  const s = Math.max(0, 1 - d / range);
-  fx.ring(point, 0.35 + (1 - s) * 0.6, new THREE.Color().setHSL((1 - s) * 0.6, 0.9, 0.55).getHex());
-  ui.detector(s, d, range);
-  const beeps = s <= 0 ? 1 : 1 + Math.round(s * 4);
-  for (let i = 0; i < beeps; i++) setTimeout(() => sfx.detector(s), i * (220 - s * 150));
-  if (s > 0.85) vibrate(40);
+function interactBuilding(b) {
+  switch (b.type) {
+    case 'conveyor':
+      if (state.basket <= 0) { ui.toast('Корзина пуста — набери соломы из стога', 'info'); return; }
+      buildings.dropOn(b, state.basket);
+      ui.toast(`⬇️ ${state.basket} соломинок на конвейере`, 'good');
+      state.basket = 0;
+      sfx.scoop();
+      return;
+    case 'seller':
+      if (state.basket <= 0) { ui.toast('🏚️ Скупка: принеси солому или проведи сюда конвейер', 'info'); return; }
+      sell(state.basket, tmpV.set(b.cx, 2.4, b.cz));
+      state.basket = 0;
+      return;
+    case 'cauldron':
+      if (!state.carried.length) {
+        ui.toast(`🫕 Котёл: переплавлено ${state.meltedThisStack}/${state.stackNeedles} игл стога. Найди остальные!`, 'info');
+        return;
+      }
+      meltQueue.push(...state.carried.sort((a, c) => needleScore(c) - needleScore(a)));
+      state.carried = [];
+      meltT = 0;
+      return;
+    case 'harvester': {
+      const v = b.vehicle;
+      const conn = buildings.connected(b);
+      ui.toast(`🚜 ${MACHINE_NAME}: бак ${Math.floor(v.hay)}/${buildings.harv.cap}, в гараже ${Math.floor(b.store)}. ` +
+        (conn ? 'Подключён к конвейеру ✅' : '❗ Не подключён: поставь конвейер перед гаражом (по стрелке) и доведи до скупки.'), conn ? 'info' : 'warn');
+      return;
+    }
+    case 'scanner':
+      ui.toast(`🛰️ Сканер работает. Дрон-сборщик: ${state.upgrades.scanner ? 'ур. ' + state.upgrades.scanner : 'не куплен (Магазин → Улучшения)'}`, 'info');
+      return;
+  }
 }
 
-function useMagnet(point) {
-  if (game.cooldowns.magnet > time) { sfx.error(); ui.toast(`🧲 Магнит перезаряжается: ${Math.ceil(game.cooldowns.magnet - time)} с`, 'warn'); return; }
-  const r = up('magnet');
-  fx.ring(point, r, 0x66aaff);
-  sfx.magnet();
-  const c = needles.pullInRadius(point, r);
-  game.cooldowns.magnet = time + COOLDOWNS.magnet;
-  ui.toast(c ? `🧲 Магнит вытянул игл: ${c}!` : '🧲 Рядом с этим местом игл нет', c ? 'good' : 'info');
+function tapBuild(ray) {
+  const b = game.build;
+  if (b.type === 'demolish') {
+    const h = buildings.raycast(ray);
+    if (!h) return;
+    const def = BUILDINGS[h.b.type];
+    if (def.noDemolish) { sfx.error(); ui.toast(`${def.name} снести нельзя`, 'warn'); return; }
+    buildings.remove(h.b);
+    const refund = Math.round(game.buildPrice(h.b.type) / 2);
+    state.money += refund;
+    sfx.scoop();
+    ui.toast(`Снесено: ${def.name} (+$${fmt(refund)})`, 'info');
+    game.save();
+    return;
+  }
+  if (!ray.intersectPlane(groundPlane, tmpV)) return;
+  const s = BUILDINGS[b.type].size;
+  const nx = Math.round(tmpV.x - (s - 1) / 2), nz = Math.round(tmpV.z - (s - 1) / 2);
+  if (nx === b.x && nz === b.z) game.buildConfirm(); // повторное нажатие на то же место — построить
+  else { b.x = nx; b.z = nz; }
 }
 
-// ---------- устройства ----------
-function applyOwned() {
-  machine.setEnabled(!!state.owned.machine);
-  machine.docked = !!state.owned.dock;
-  machine.capacity = up('machineCap');
-  machine.speed = up('machineSpeed');
-  scanner.visible = !!state.owned.scanner;
-  needles.setScanner(!!state.owned.scanner);
-  if (!state.owned[state.tool]) state.tool = 'hand';
-}
-
-function makeScannerTower(scene) {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshLambertMaterial({ color: 0xd8dde3 });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.15, 2.6, 6), mat);
-  pole.position.y = 1.3;
-  const dish = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2.5), new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
-  dish.rotation.x = Math.PI / 2.2;
-  dish.position.set(0, 2.6, 0.15);
-  const head = new THREE.Group();
-  head.add(dish);
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 4), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
-  lamp.position.y = 2.75;
-  g.add(pole, head, lamp);
-  g.position.set(-6, 0, -5);
-  g.userData.head = head;
-  g.userData.lamp = lamp;
-  g.visible = false;
-  scene.add(g);
-  return g;
-}
-
-// эффекты: расходящееся кольцо
+// ---------- эффекты ----------
 function makeFx(scene) {
-  const pool = [];
+  const pool = [], active = [];
   const geo = new THREE.RingGeometry(0.9, 1, 32);
   geo.rotateX(-Math.PI / 2);
-  const active = [];
   return {
     ring(p, r, color) {
       let m = pool.pop();
@@ -416,47 +489,90 @@ function makeFx(scene) {
   };
 }
 
+// летящие к игроку соломинки
+function makeStrawFx(scene) {
+  const MAX = 96;
+  const geo = new THREE.BoxGeometry(0.5, 0.03, 0.03);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xf0d070 }), MAX);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  scene.add(mesh);
+  const list = [];
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), to = new THREE.Vector3();
+  return {
+    spawn(from, n) {
+      for (let i = 0; i < n && list.length < MAX; i++) {
+        list.push({ from: from.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.3, Math.random() * 0.2, (Math.random() - 0.5) * 0.3)), t: -i * 0.05, rx: Math.random() * 6, ry: Math.random() * 6 });
+      }
+    },
+    update(dt) {
+      player.hand.getWorldPosition(to);
+      let n = 0;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const it = list[i];
+        it.t += dt * 3;
+        if (it.t >= 1) { list.splice(i, 1); continue; }
+        const k = Math.max(0, it.t);
+        p.lerpVectors(it.from, to, k * k);
+        p.y += Math.sin(k * Math.PI) * 0.6;
+        e.set(it.rx + k * 8, it.ry + k * 5, 0);
+        q.setFromEuler(e);
+        m.compose(p, q, s.setScalar(1 - k * 0.5));
+        mesh.setMatrixAt(n++, m);
+      }
+      mesh.count = n;
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
+
 // ---------- размер / качество ----------
 function resize() {
   renderer.setPixelRatio(game.pixelRatio);
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
-  // в портретной ориентации отодвигаем камеру, чтобы стог влезал
-  camera.fov = camera.aspect < 1 ? 62 : 50;
+  camera.fov = camera.aspect < 1 ? 65 : 55;
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
 
-// адаптивное разрешение: если FPS проседает — снижаем pixelRatio
-let perfAcc = 0, perfFrames = 0, fpsShown = 0;
+let perfAcc = 0, perfFrames = 0;
 function adaptQuality(dt) {
   perfAcc += dt; perfFrames++;
   if (perfAcc >= 2) {
     const fps = perfFrames / perfAcc;
-    fpsShown = fps;
-    if (fps < 42 && game.pixelRatio > 0.75) { game.pixelRatio = Math.max(0.75, game.pixelRatio - 0.25); resize(); }
-    else if (fps > 58 && game.pixelRatio < game.maxPixelRatio) { game.pixelRatio = Math.min(game.maxPixelRatio, game.pixelRatio + 0.125); resize(); }
+    if (fps < 40 && game.pixelRatio > 0.7) { game.pixelRatio = Math.max(0.7, game.pixelRatio - 0.2); resize(); }
+    else if (fps > 57 && game.pixelRatio < game.maxPixelRatio) { game.pixelRatio = Math.min(game.maxPixelRatio, game.pixelRatio + 0.1); resize(); }
     perfAcc = 0; perfFrames = 0;
-    if (state.admin.fps) document.getElementById('fps').textContent = `${fps.toFixed(0)} FPS · x${game.pixelRatio.toFixed(2)}`;
+    if (state.admin.fps) document.getElementById('fps').textContent = `${fps.toFixed(0)} FPS · x${game.pixelRatio.toFixed(2)} · пучков ${stack.visCount}`;
   }
 }
 
 // ---------- старт ----------
-const hadSave = loadState();
-applyOwned();
-machine.hay = state.machineHay || 0;
-if (state.stack && state.stack.cols) {
-  stack.generate(state.stack.seed, state.stack.cols);
-  needles.restore(state.stack.needles);
-  if (!needles.list.length && stack.remaining > 0) needles.spawnForStack(up('needles'), state.upgrades.luck);
-} else {
-  game.newStack(false);
+function setupNewGame() {
+  buildings.place('cauldron', 12, 5, 2);
+  buildings.place('seller', 16, -1, 0);
+  for (let x = 12; x <= 15; x++) buildings.place('conveyor', x, 0, 0);
+  player.pos.set(13.5, 0, 2.5);
+  player.heading = Math.PI;
+  controls.yaw = 0.35;
+  game.newStack();
 }
-autoEquip();
+
+const hadSave = loadState();
+if (hadSave && state.stack && state.stack.data && state.buildings) {
+  for (const b of state.buildings) buildings.place(b.t, b.x, b.z, b.d, b);
+  stack.generate(state.stack.seed, state.stack.data);
+  needles.restore(state.stack.needles);
+  if (state.player) player.pos.set(state.player.x, state.player.y, state.player.z);
+} else {
+  setupNewGame();
+}
+controls.target.set(player.pos.x, player.pos.y + 1.4, player.pos.z);
 resize();
 if (!hadSave) {
-  setTimeout(() => ui.toast('👋 Нажимай на сено, чтобы собирать его. Где-то внутри спрятаны иглы!', 'info'), 400);
-  setTimeout(() => ui.toast('🌾 Полную корзину неси на конвейер — нажми на жёлтую воронку.', 'info'), 3500);
+  setTimeout(() => ui.toast('👋 Джойстик — слева внизу, поворот камеры — свайп. Нажми на сено рядом, чтобы взять соломинку.', 'info'), 400);
+  setTimeout(() => ui.toast('🪡 В стоге спрятаны иглы. Найди все, переплавь в котле 🫕 и сожги стог зажигалкой!', 'info'), 4000);
 }
 
 const clock = new THREE.Clock();
@@ -467,34 +583,71 @@ function frame() {
   const dt = rawDt * (state.admin.timeScale || 1);
   time += dt;
 
-  rig.update(rawDt);
-  stack.update(dt);
+  // параметры из улучшений
+  player.speed = up('walk');
+  buildings.speed = up('conveyor');
+  buildings.harv.speed = up('harvSpeed');
+  buildings.harv.rate = up('harvRate');
+  buildings.harv.cap = up('harvCap');
+
+  player.update(dt, controls.input(), controls.yaw, stack, Math.min(1, state.basket / up('basket')));
+  focus.set(player.pos.x, player.pos.y + 1.4, player.pos.z);
+  controls.update(rawDt, focus, stack);
+
+  stack.update(dt, time);
+  const scanner = buildings.list.find(b => b.type === 'scanner');
+  needles.setScanner(!!scanner);
   needles.setXray(state.admin.showNeedles || game.xrayActive());
-  needles.update(dt, time, camera, state.owned.scanner ? state.upgrades.scanner : 0);
-  conveyor.update(dt, time, up('conveyor'), state.basket >= up('basket') * 0.6);
-  machine.update(dt, time, stack);
+  if (scanner) {
+    scanner.drone.visible = state.upgrades.scanner > 0;
+    scanner.drone.position.y = 3.2 + Math.sin(time * 3) * 0.1;
+    scanner.drone.rotation.y += dt * 2;
+  }
+  needles.update(dt, time, scanner ? state.upgrades.scanner : 0, scanner ? scanner.drone : null);
+  buildings.update(dt, time);
   fx.update(dt);
-  if (scanner.visible) {
-    scanner.userData.head.rotation.y += dt * 1.5;
-    scanner.userData.lamp.visible = needles.list.some(n => n.state === 'ground') ? (time * 4 | 0) % 2 === 0 : true;
+  straws.update(dt);
+
+  if (game.build && game.build.type !== 'demolish') buildings.setGhost(game.build.type, game.build.x, game.build.z, game.build.dir, buildings.canPlace(game.build.type, game.build.x, game.build.z));
+  else buildings.setGhost(null);
+
+  // переплавка
+  if (meltQueue.length) {
+    meltT -= dt;
+    if (meltT <= 0) {
+      meltT = 0.7;
+      const n = meltQueue.shift();
+      const { v, b } = meltNeedle(n);
+      const c = buildings.list.find(x => x.type === 'cauldron');
+      if (c) {
+        tmpV.set(c.cx, 1.8, c.cz).project(camera);
+        ui.float(`+$${fmt(v)} +${(b * 100).toFixed(1)}%`, (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight, RARITIES[n.r].color);
+        fx.ring(new THREE.Vector3(c.cx, 1.05, c.cz), 0.8, 0xff8a20);
+      }
+      sfx.melt();
+    }
   }
 
-  // стог закончился — через пару секунд новый
-  if (stack.remaining === 0 && needles.hiddenCount() === 0 && !needles.list.some(n => n.state === 'flying')) {
-    if (stackDoneT < 0) stackDoneT = time;
-    else if (time - stackDoneT > 2.5) game.newStack(true);
-  }
+  // металлоискатель: пищит тем чаще, чем ближе игла к игроку
+  if (state.tool === 'detector') {
+    const range = up('detector');
+    tmpV.set(player.pos.x, player.pos.y + 0.8, player.pos.z);
+    const d = needles.nearestHidden(tmpV);
+    const s = Math.max(0, 1 - d / range);
+    ui.detector(true, s, d, range);
+    detBeepT -= dt;
+    if (s > 0 && detBeepT <= 0) { sfx.detector(s); detBeepT = 1.1 - s * 1.0; if (s > 0.85) vibrate(30); }
+  } else ui.detector(false);
 
   ui.refreshHud(time);
   renderer.render(scene, camera);
 
   saveT += rawDt;
-  if (saveT > 5) { saveT = 0; game.save(); }
+  if (saveT > 8) { saveT = 0; game.save(); }
 }
 frame();
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) game.save(); });
 addEventListener('pagehide', () => game.save());
-
-// Для отладки из консоли
 window.__game = game;
+window.__controls = controls;

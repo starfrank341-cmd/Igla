@@ -49,6 +49,10 @@ export const sfx = {
   detector(strength) { tone(400 + strength * 1100, 0.07, 'sine', 0.09 + strength * 0.06); },
   magnet() { tone(90, 0.5, 'sawtooth', 0.08, 300); },
   xray() { tone(300, 0.6, 'sine', 0.08, 1500); },
+  melt() { tone(220, 0.25, 'sawtooth', 0.05, -120); tone(660, 0.2, 'sine', 0.08, 300, 0.1); },
+  fire() { for (let i = 0; i < 6; i++) tone(80 + Math.random() * 60, 0.4, 'sawtooth', 0.05, -40, i * 0.12); },
+  build() { tone(300, 0.06, 'square', 0.05); tone(450, 0.08, 'square', 0.05, 0, 0.07); },
+  lighter() { tone(523, 0.15, 'triangle', 0.1); tone(784, 0.15, 'triangle', 0.1, 0, 0.15); tone(1047, 0.3, 'triangle', 0.1, 0, 0.3); },
 };
 
 export function vibrate(ms) {
