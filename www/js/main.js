@@ -113,14 +113,26 @@ const game = {
   build: null, // {type, x, z, dir}
   pixelRatio: 1,
   maxPixelRatio: 1,
+  minPixelRatio: 1,
+  lodK: 1,
   world,
+
+  // чувствительность обзора (свайп/мышь): множитель из настроек
+  applySens() { controls.sens = 0.0055 * (+state.settings.sens || 1); },
 
   applyQuality() {
     const Q = QUALITY[state.settings.quality] || QUALITY.high;
-    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, Q.maxDpr);
+    const dpr = window.devicePixelRatio || 1;
+    this.maxPixelRatio = Math.min(dpr, Q.maxDpr);
+    this.minPixelRatio = Math.min(dpr, Q.minDpr);
     this.pixelRatio = this.maxPixelRatio;
+    this.lodK = 1;
     world.setShadows(Q.shadows);
+    world.setDetail(Q);
+    stack.setBlades(Q.blades);
     stack.setTuftMax(Q.tufts);
+    stack.tuftRadius = Q.tuftR || 11;
+    stack.lodDist = Q.lod;
     resize();
   },
 
@@ -901,10 +913,18 @@ function adaptQuality(dt) {
   perfAcc += dt; perfFrames++;
   if (perfAcc >= 2) {
     const fps = perfFrames / perfAcc;
-    if (fps < 40 && game.pixelRatio > 0.7) { game.pixelRatio = Math.max(0.7, game.pixelRatio - 0.2); resize(); }
-    else if (fps > 57 && game.pixelRatio < game.maxPixelRatio) { game.pixelRatio = Math.min(game.maxPixelRatio, game.pixelRatio + 0.1); resize(); }
+    // Адаптивное качество: сначала чуть снижаем разрешение, но не ниже предела пресета (иначе картинка «мылится»),
+    // затем — дальность детальных пучков стога. При запасе FPS всё возвращается обратно.
+    const Q = QUALITY[state.settings.quality] || QUALITY.high;
+    if (fps < 42) {
+      if (game.pixelRatio > game.minPixelRatio + 0.01) { game.pixelRatio = Math.max(game.minPixelRatio, game.pixelRatio - 0.1); resize(); }
+      else if (game.lodK > 0.6) { game.lodK = Math.max(0.6, game.lodK - 0.1); stack.lodDist = Q.lod * game.lodK; }
+    } else if (fps > 56) {
+      if (game.lodK < 1) { game.lodK = Math.min(1, game.lodK + 0.1); stack.lodDist = Q.lod * game.lodK; }
+      else if (game.pixelRatio < game.maxPixelRatio - 0.01) { game.pixelRatio = Math.min(game.maxPixelRatio, game.pixelRatio + 0.1); resize(); }
+    }
     perfAcc = 0; perfFrames = 0;
-    if (state.admin.fps || state.settings.fps) document.getElementById('fps').textContent = `${fps.toFixed(0)} FPS · x${game.pixelRatio.toFixed(2)} · пучков ${stack.visCount}`;
+    if (state.admin.fps || state.settings.fps) document.getElementById('fps').textContent = `${fps.toFixed(0)} FPS · x${game.pixelRatio.toFixed(2)} · пучков ${stack.lastDrawn || 0}/${stack.visCount}`;
   }
 }
 
@@ -938,6 +958,7 @@ animals.setChickenCount(state.chickens || 4);
 }
 eyeY = player.pos.y + PLAYER.eye;
 game.applyQuality();
+game.applySens();
 if (!hadSave) {
   setTimeout(() => ui.toast('👋 Джойстик — слева внизу, поворот камеры — свайп. Нажми на сено рядом, чтобы взять соломинку.', 'info'), 400);
   setTimeout(() => ui.toast('🪡 В стоге спрятаны иглы. Найди все, переплавь в котле 🫕 и сожги стог зажигалкой!', 'info'), 4000);
@@ -988,7 +1009,7 @@ function frame() {
   vm.setTool(state.tool);
   vm.update(rawDt * (sprinting ? 1.6 : 1), time, player.moving, fill, state.tool === 'detector' ? detS : 0);
 
-  stack.update(dt, time, player.pos);
+  stack.update(dt, time, player.pos, camera);
   const scanner = buildings.list.find(b => b.type === 'scanner');
   needles.setScanner(!!scanner);
   needles.setXray(state.admin.showNeedles); // рентгена в игре нет — только в админ-меню

@@ -3,6 +3,7 @@
 // (выточенные по профилю рубаха, жилет и фартук), ткани — с процедурными текстурами.
 import * as THREE from '../vendor/three.module.min.js';
 import { textTexture } from './world.js';
+import { bakeStatic } from './bake.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -338,6 +339,10 @@ export function makeMerchant() {
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 2.6), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(blobC), transparent: true, depthWrite: false }));
   blob.rotation.x = -Math.PI / 2; blob.position.set(0.4, 0.03, 0);
   group.add(blob);
+
+  // неподвижное склеиваем: ~170 деталей → пара десятков вызовов отрисовки (анимированные части отдельно)
+  bakeStatic(group, [man.man, man.head, man.armL.sh, man.armL.el, man.armR.sh, man.armR.el,
+    donkey.head, donkey.earL, donkey.earR, donkey.tail, glow, ...wheels]);
 
   return {
     group, glow, wheels,

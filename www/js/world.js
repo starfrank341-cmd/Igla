@@ -3,15 +3,17 @@ import * as THREE from '../vendor/three.module.min.js';
 import { addEnvironment } from './environment.js';
 
 // Качество графики (теневых карт нет ради производительности — вместо них мягкие пятна под объектами)
+// dpr — пределы разрешения рендера (адаптивное качество двигается внутри них и ниже minDpr не опускается),
+// lod — с какого расстояния пучки стога рисуются упрощённой моделью.
 export const QUALITY = {
-  high:   { name: 'Высокая', shadows: false, shadowMap: 2048, aa: true,  maxDpr: 2,   grass: 9000, tufts: 1500, blades: 10 },
-  medium: { name: 'Средняя', shadows: false, shadowMap: 1024, aa: true,  maxDpr: 1.5, grass: 5000, tufts: 900, blades: 6 },
-  low:    { name: 'Низкая',  shadows: false, shadowMap: 512,  aa: false, maxDpr: 1,   grass: 2000, tufts: 0,    blades: 4 },
+  high:   { name: 'Высокая', shadows: false, shadowMap: 2048, aa: true,  maxDpr: 2,    minDpr: 1.5,  grass: 9000, flowers: 2200, tufts: 1500, tuftR: 11, blades: 10, lod: 26 },
+  medium: { name: 'Средняя', shadows: false, shadowMap: 1024, aa: true,  maxDpr: 1.6,  minDpr: 1.15, grass: 6500, flowers: 1600, tufts: 900,  tuftR: 9,  blades: 7,  lod: 18 },
+  low:    { name: 'Низкая',  shadows: false, shadowMap: 512,  aa: false, maxDpr: 1.25, minDpr: 0.85, grass: 3000, flowers: 900,  tufts: 450,  tuftR: 6,  blades: 6,  lod: 14 },
 };
 
 // Палитры неба: ночь / закат / день
 const SKY = {
-  night: { top: new THREE.Color(0x030814), mid: new THREE.Color(0x0b1631), bot: new THREE.Color(0x172644) },
+  night: { top: new THREE.Color(0x0b1838), mid: new THREE.Color(0x1d3060), bot: new THREE.Color(0x30477a) },
   dusk:  { top: new THREE.Color(0x2c4f8f), mid: new THREE.Color(0xf09060), bot: new THREE.Color(0xffc890) },
   day:   { top: new THREE.Color(0x3d86d6), mid: new THREE.Color(0x9ccbf0), bot: new THREE.Color(0xd9ecf5) },
 };
@@ -70,7 +72,8 @@ export function createWorld(canvas, qualityKey = 'high') {
   pad.receiveShadow = true;
   scene.add(pad);
 
-  const grass = addGrass(scene, Q.grass);
+  const grass = addGrass(scene, QUALITY.high.grass);
+  grass.count = Q.grass;
   const env = addEnvironment(scene);
   addTrees(scene);
   addHills(scene);
@@ -80,6 +83,7 @@ export function createWorld(canvas, qualityKey = 'high') {
   const world = {
     renderer, scene, camera, sun, quality: qualityKey,
     setShadows() { /* теневые карты отключены */ },
+    setDetail(Q) { grass.count = Math.min(Q.grass, QUALITY.high.grass); if (env.flowers) env.flowers.count = Math.min(Q.flowers, env.flowers.instanceMatrix.count); },
     night: 0,   // 0 — день, 1 — ночь (для фонарей и фар)
     clock: 0.3, // время суток 0..1 (0 — полночь, 0.5 — полдень)
 
@@ -99,21 +103,21 @@ export function createWorld(canvas, qualityKey = 'high') {
       skyMat.uniforms.night.value = 1 - day;
       // свет: солнце днём, луна ночью (луна — с противоположной стороны)
       const sunI = 3.0 * smooth(-0.18, 0.2, e);
-      const moonI = 0.75 * smooth(0.06, -0.14, e);
+      const moonI = 1.6 * smooth(0.06, -0.14, e);
       if (sunI >= moonI) {
         _ld.copy(sunDir);
         sun.color.set(0xffc890).lerp(_c2.set(0xfff3dc), smooth(0.02, 0.4, e));
         sun.intensity = sunI;
       } else {
         _ld.copy(sunDir).negate();
-        sun.color.set(0x9fb4ff);
+        sun.color.set(0xc4d2ff);
         sun.intensity = moonI;
       }
       // рассеянный свет в сумерках гаснет медленнее, чем солнце
       const hd = smooth(-0.3, 0.2, e);
-      hemi.color.set(0x3a4c78).lerp(_c2.set(0xcfe8ff), hd).lerp(_c2.set(0xffc8a0), dusk * 0.35);
-      hemi.groundColor.set(0x14120c).lerp(_c2.set(0x7a6840), hd);
-      hemi.intensity = 0.58 + 0.37 * hd;
+      hemi.color.set(0x6478aa).lerp(_c2.set(0xcfe8ff), hd).lerp(_c2.set(0xffc8a0), dusk * 0.35);
+      hemi.groundColor.set(0x34362e).lerp(_c2.set(0x7a6840), hd);
+      hemi.intensity = 0.95 + 0.25 * (1 - hd); // ночью рассеянный «лунный» свет, чтобы всё было видно
       // источник теней не опускается ниже ~20° — иначе тень стога накрывает всё поле
       if (_ld.y < 0.36) { _ld.y = 0.36; _ld.normalize(); }
       // пасмурно/дождь: серее небо, слабее солнце, ближе туман
@@ -128,11 +132,11 @@ export function createWorld(canvas, qualityKey = 'high') {
       const fogC = skyMat.uniforms.bottom.value;
       scene.fog.color.copy(fogC);
       renderer.setClearColor(fogC);
-      renderer.toneMappingExposure = 0.95 + 0.1 * day;
+      renderer.toneMappingExposure = 1.3 - 0.25 * day; // ночью экспозиция выше — темно, но всё различимо
       stars.material.opacity = 1 - smooth(-0.2, 0.02, e);
       stars.visible = stars.material.opacity > 0.01;
-      clouds.userData.mat.color.set(0x2a3550).lerp(_c2.set(0xffffff), day).lerp(_c2.set(0xffb38a), dusk * 0.5);
-      clouds.userData.mat.emissive.set(0x080c16).lerp(_c2.set(0x9aa8b8), day);
+      clouds.userData.mat.color.set(0x46557a).lerp(_c2.set(0xffffff), day).lerp(_c2.set(0xffb38a), dusk * 0.5);
+      clouds.userData.mat.emissive.set(0x1c2438).lerp(_c2.set(0x9aa8b8), day);
       this.night = 1 - day;
       if (oc > 0.001) clouds.userData.mat.color.lerp(_c2.set(0x6a7480).multiplyScalar(0.35 + 0.65 * day), oc * 0.8);
       grass.material.userData.uWind.value = 1 + 1.6 * oc;

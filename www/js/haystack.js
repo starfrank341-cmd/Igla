@@ -192,18 +192,35 @@ export class Haystack {
     this.MAX = max;
     this.MAXVIS = Math.min(max, 18000);
 
-    // пучок стога — клубок из соломинок (детальность зависит от качества графики)
+    // пучок стога — клубок из соломинок (детальность зависит от качества графики).
+    // Матрицы/цвета всех видимых пучков лежат в this.mtx/this.clr (по слотам), а в сцену попадают
+    // только те, что реально в кадре: не за спиной, не на обратной стороне стога (cull()).
+    // Ближние — полной моделью (mesh), дальние — упрощённой (meshFar).
     const geo = hayClumpGeometry(STACK.chunkSize, blades, 0, true);
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: strawTexture(), vertexColors: true, side: THREE.DoubleSide });
     this.material = mat;
-    this.mesh = new THREE.InstancedMesh(geo, mat, this.MAXVIS);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.setColorAt(0, _c.set(1, 1, 1));
-    this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.frustumCulled = false;
-    this.mesh.castShadow = this.mesh.receiveShadow = true;
-    this.mesh.count = 0;
-    scene.add(this.mesh);
+    this.mtx = new Float32Array(this.MAXVIS * 16);
+    this.clr = new Float32Array(this.MAXVIS * 3);
+    const mkMesh = g => {
+      const m = new THREE.InstancedMesh(g, mat, this.MAXVIS);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.setColorAt(0, _c.set(1, 1, 1));
+      m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.count = 0;
+      scene.add(m);
+      return m;
+    };
+    this.mesh = mkMesh(geo);
+    this.meshFar = mkMesh(hayClumpGeometry(STACK.chunkSize, Math.max(3, Math.round(blades / 3)), 0, true));
+    this.blades = blades;
+    this.lodDist = 24;          // дальше — упрощённые пучки
+    this.cullOn = true;
+    this.cullCam = { x: 1e9, y: 0, z: 0, dx: 0, dy: 0, dz: 0 };
+    this.cullT = 0;
+    this.cullDirty = true;
+    this._frustum = new THREE.Frustum();
+    this._cullCamera = new THREE.PerspectiveCamera();
 
     // торчащие соломинки — только на пучках рядом с игроком (детализация вблизи)
     this.tuftMax = 2400;
@@ -350,7 +367,7 @@ export class Haystack {
     }
     for (const c of this.colList) this.updateColumnVis(c);
     this.coreDirty = true;
-    this.dirtyM = this.dirtyC = true;
+    this.cullDirty = true;
   }
 
   // ---------- видимость ----------
@@ -386,7 +403,7 @@ export class Haystack {
       }
       this.slot[id] = -1;
     }
-    this.dirtyM = true;
+    this.cullDirty = true;
   }
 
   writeMatrix(id) {
@@ -397,8 +414,8 @@ export class Haystack {
     _q.fromArray(this.quat, id * 4);
     _s.fromArray(this.sc, id * 3).multiplyScalar(f);
     _m.compose(_p, _q, _s);
-    this.mesh.setMatrixAt(s, _m);
-    this.dirtyM = true;
+    _m.toArray(this.mtx, s * 16);
+    this.cullDirty = true;
   }
 
   writeColor(id) {
@@ -409,8 +426,8 @@ export class Haystack {
     const ao = 0.62 + 0.38 * Math.min(1, (this.y[id] + 0.3) / 3.5);
     _c.multiplyScalar(ao);
     if (this.burn[id] > 0) _c.lerp(BURNT, Math.min(1, this.burn[id] / 1.2));
-    this.mesh.setColorAt(s, _c);
-    this.dirtyC = true;
+    _c.toArray(this.clr, s * 3);
+    this.cullDirty = true;
   }
 
   chunkPos(id, out) { return out.set(this.x[id], this.y[id], this.z[id]); }
@@ -560,32 +577,94 @@ export class Haystack {
     this.core.geometry.computeVertexNormals();
   }
 
-  setTuftMax(n) { this.tuftMax = Math.min(n, this.tufts.instanceMatrix.count); this.tufts.visible = n > 0; }
-
-  // обновить соломинки вокруг точки (игрока)
-  updateTufts(p) {
-    const r2 = this.tuftRadius * this.tuftRadius;
-    let n = 0;
-    for (let s = 0; s < this.visCount && n < this.tuftMax; s++) {
-      const id = this.vis[s];
-      const dx = this.x[id] - p.x, dy = this.y[id] - p.y, dz = this.z[id] - p.z;
-      if (dx * dx + dy * dy + dz * dz > r2) continue;
-      const f = 0.45 + 0.55 * (this.straws[id] / SPC);
-      _p.set(this.x[id], this.y[id], this.z[id]);
-      _q.fromArray(this.quat, id * 4);
-      _s.set(f, f, f);
-      _m.compose(_p, _q, _s);
-      this.tufts.setMatrixAt(n++, _m);
-    }
-    this.tufts.count = n;
-    this.tufts.instanceMatrix.needsUpdate = true;
+  // детальность пучков (число соломинок) — можно менять на ходу при смене качества
+  setBlades(blades) {
+    if (this.blades === blades) return;
+    this.blades = blades;
+    this.mesh.geometry.dispose(); this.meshFar.geometry.dispose();
+    this.mesh.geometry = hayClumpGeometry(STACK.chunkSize, blades, 0, true);
+    this.meshFar.geometry = hayClumpGeometry(STACK.chunkSize, Math.max(3, Math.round(blades / 3)), 0, true);
   }
 
-  update(dt, time, viewer) {
-    if (viewer && this.tufts.visible) {
-      this.tuftT -= dt;
-      if (this.tuftT <= 0 || this.falling.size) { this.tuftT = 0.2; this.updateTufts(viewer); }
+  setTuftMax(n) { this.tuftMax = Math.min(n, this.tufts.instanceMatrix.count); this.tufts.visible = n > 0; if (!n) this.tufts.count = 0; this.cullDirty = true; }
+
+  // Что из видимых пучков попадает в кадр. Пучок отбрасывается, если он
+  //  • вне (расширенного) поля зрения камеры;
+  //  • на обратной стороне стога: его открытая сторона смотрит от камеры — его закрывает сам стог
+  //    (в щелях всё равно видна «сердцевина», так что ошибка не даёт дыр).
+  // Ближние пучки — полной моделью, дальние (> lodDist) — упрощённой; рядом с игроком — «обмотка» (tufts).
+  cull(cam, viewer) {
+    const W = this.mtx, C = this.clr;
+    const A = this.mesh.instanceMatrix.array, AC = this.mesh.instanceColor.array;
+    const B = this.meshFar.instanceMatrix.array, BC = this.meshFar.instanceColor.array;
+    const T = this.tufts.instanceMatrix.array;
+    const doTufts = this.tufts.visible && viewer;
+    const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
+    // расширенная пирамида видимости: камеру можно повернуть, пока не пришёл следующий пересчёт
+    const cc = this._cullCamera;
+    cc.position.copy(cam.position); cc.quaternion.copy(cam.quaternion);
+    cc.fov = Math.min(170, cam.fov + 34); cc.aspect = cam.aspect * 1.25; cc.near = 0.05; cc.far = 600;
+    cc.updateMatrixWorld(); cc.updateProjectionMatrix();
+    _m.multiplyMatrices(cc.projectionMatrix, cc.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(_m);
+    const P = this._frustum.planes;
+    const lod2 = this.lodDist * this.lodDist, near2 = 4.5 * 4.5, tuft2 = this.tuftRadius * this.tuftRadius;
+    const cell = STACK.cell, lh = STACK.layerH, N = this.N, Wc = this.W, cols = this.columns;
+    const hgt = (ix, iz) => (ix < -N || ix > N || iz < -N || iz > N) ? 0 : (cols[(iz + N) * Wc + (ix + N)] ? cols[(iz + N) * Wc + (ix + N)].cells.length : 0);
+    let na = 0, nb = 0, nt = 0;
+    const cullOn = this.cullOn;
+    for (let s = 0; s < this.visCount; s++) {
+      const id = this.vis[s];
+      const x = this.x[id], y = this.y[id], z = this.z[id];
+      const dx = cx - x, dy = cy - y, dz = cz - z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (cullOn && d2 > near2) {
+        // поле зрения
+        let out = false;
+        for (let k = 0; k < 6; k++) { const pl = P[k]; if (pl.normal.x * x + pl.normal.y * y + pl.normal.z * z + pl.constant < -0.7) { out = true; break; } }
+        if (out) continue;
+        // обратная сторона: нормаль открытой стороны пучка — по соседним колонкам
+        const c = this.colList[this.col[id]];
+        const l = Math.round((y - 0.25) / lh);
+        const top = l >= c.cells.length - 1 ? 1 : 0;
+        let nx = 0, nz = 0, ny = top;
+        if (hgt(c.ix + 1, c.iz) <= l) nx += 1;
+        if (hgt(c.ix - 1, c.iz) <= l) nx -= 1;
+        if (hgt(c.ix, c.iz + 1) <= l) nz += 1;
+        if (hgt(c.ix, c.iz - 1) <= l) nz -= 1;
+        if (!top && !nx && !nz) { nx = x; nz = z; }        // падающий/внутренний — нормаль от оси стога
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        if ((nx * dx + ny * dy + nz * dz) / (nl * Math.sqrt(d2)) < -0.55) continue;
+      }
+      const o = s * 16, oc = s * 3;
+      if (d2 > lod2) {
+        const b = nb * 16; for (let k = 0; k < 16; k++) B[b + k] = W[o + k];
+        BC[nb * 3] = C[oc]; BC[nb * 3 + 1] = C[oc + 1]; BC[nb * 3 + 2] = C[oc + 2]; nb++;
+      } else {
+        const a = na * 16; for (let k = 0; k < 16; k++) A[a + k] = W[o + k];
+        AC[na * 3] = C[oc]; AC[na * 3 + 1] = C[oc + 1]; AC[na * 3 + 2] = C[oc + 2]; na++;
+      }
+      if (doTufts && nt < this.tuftMax) {
+        const vx = viewer.x - x, vy = viewer.y - y, vz = viewer.z - z;
+        if (vx * vx + vy * vy + vz * vz <= tuft2) {
+          // обмотка — тот же пучок без сжатия по оси «соломинок», как раньше
+          const f = 0.45 + 0.55 * (this.straws[id] / SPC);
+          _p.set(x, y, z); _q.fromArray(this.quat, id * 4); _s.set(f, f, f);
+          _m.compose(_p, _q, _s); _m.toArray(T, nt * 16); nt++;
+        }
+      }
     }
+    this.mesh.count = na; this.meshFar.count = nb;
+    this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor.needsUpdate = true;
+    this.meshFar.instanceMatrix.needsUpdate = this.meshFar.instanceColor.needsUpdate = true;
+    if (doTufts) { this.tufts.count = nt; this.tufts.instanceMatrix.needsUpdate = true; }
+    const cc2 = this.cullCam, dir = _p.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    cc2.x = cx; cc2.y = cy; cc2.z = cz; cc2.dx = dir.x; cc2.dy = dir.y; cc2.dz = dir.z;
+    this.cullDirty = false;
+    this.lastDrawn = na + nb;
+  }
+
+  update(dt, time, viewer, cam) {
     if (this.falling.size) {
       const touched = new Set();
       for (const id of this.falling) {
@@ -607,9 +686,14 @@ export class Haystack {
     // сердцевина обновляется не чаще 4 раз в секунду
     this.coreT -= dt;
     if (this.coreDirty && this.coreT <= 0) { this.coreT = 0.25; this.coreDirty = false; this.updateCore(); }
-    this.mesh.count = this.visCount;
-    if (this.dirtyM) { this.mesh.instanceMatrix.needsUpdate = true; this.dirtyM = false; }
-    if (this.dirtyC) { this.mesh.instanceColor.needsUpdate = true; this.dirtyC = false; }
+    // пересчёт того, что в кадре: при изменениях, сдвиге/повороте камеры и просто раз в 0.4 с
+    if (cam) {
+      this.cullT -= dt;
+      const q = this.cullCam, dir = _p.set(0, 0, -1).applyQuaternion(cam.quaternion);
+      const moved = (cam.position.x - q.x) ** 2 + (cam.position.y - q.y) ** 2 + (cam.position.z - q.z) ** 2 > 0.36;
+      const turned = dir.x * q.dx + dir.y * q.dy + dir.z * q.dz < 0.985; // ~10°
+      if (this.cullDirty || moved || turned || this.cullT <= 0) { this.cullT = 0.4; this.cull(cam, viewer); }
+    }
   }
 
   snapshot() {

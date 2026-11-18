@@ -41,6 +41,12 @@ export class UI {
     $('bCancel').onclick = () => game.buildCancel();
     $('panelBody').addEventListener('click', e => this.onPanelClick(e));
     $('panelBody').addEventListener('change', e => this.onPanelChange(e));
+    // ползунок чувствительности — применяется сразу, пока его двигают
+    $('panelBody').addEventListener('input', e => {
+      if (e.target.dataset.set !== 'sens') return;
+      state.settings.sens = +e.target.value; this.game.applySens();
+      const v = $('sensVal'); if (v) v.textContent = (+e.target.value).toFixed(1);
+    });
     this.buildTools();
   }
 
@@ -262,10 +268,11 @@ export class UI {
       <label><input type="checkbox" data-set="sound" ${state.settings.sound ? 'checked' : ''}> Звук</label>
       <label><input type="checkbox" data-set="vibro" ${state.settings.vibro ? 'checked' : ''}> Вибрация</label>
       <label><input type="checkbox" data-set="fps" ${state.settings.fps ? 'checked' : ''}> FPS</label>
+      <label class="sens">Чувствительность: <input type="range" data-set="sens" min="0.3" max="2.5" step="0.1" value="${state.settings.sens || 1}"> <b id="sensVal">${(+state.settings.sens || 1).toFixed(1)}</b></label>
       <label>Графика: <select data-set="quality">${Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${state.settings.quality === k ? 'selected' : ''}>${q.name}</option>`).join('')}</select></label>
     </div>
     <p class="cd2">🔒 Игра не собирает и никуда не отправляет данные: прогресс хранится только на этом устройстве. Работает без интернета.</p>
-    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — больше травы и деталей сена, сглаживание. Если игра тормозит, выбери «Среднюю» или «Низкую». Сглаживание меняется после перезапуска.</p>`;
+    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — максимум травы и деталей сена, чёткая картинка. Средняя — почти так же красиво, но легче для телефона. Низкая — для слабых телефонов. Сглаживание меняется после перезапуска.</p>`;
     return h;
   }
 
@@ -418,8 +425,9 @@ export class UI {
     const k = e.target.dataset.set;
     if (!k) return;
     if (k.startsWith('adm:')) state.admin[k.slice(4)] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
-    else state.settings[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    else state.settings[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'range' ? +e.target.value : e.target.value;
     if (k === 'quality') this.game.applyQuality();
+    if (k === 'sens') this.game.applySens();
     this.game.save();
   }
 }

@@ -1,4 +1,5 @@
 // Постройки на сетке 1×1 м: конвейеры, скупки, гаражи сеноедов, котёл, сканер.
+import { bakeStatic, refsOf } from './bake.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { BUILDINGS, DIRS, STACK, BUNDLE, MACHINE_NAME } from './config.js';
 import { textTexture } from './world.js';
@@ -319,6 +320,7 @@ export class Buildings {
       this.rebuildConveyors();
     } else {
       b.group = this['make_' + type](b);
+      bakeStatic(b.group, refsOf(b, b.group)); // неподвижные детали — одним вызовом отрисовки на материал
       b.group.position.set(cx, 0, cz);
       b.group.rotation.y = -dir * Math.PI / 2;
       // мягкое пятно тени под постройкой
@@ -328,6 +330,7 @@ export class Buildings {
       if (type === 'harvester') {
         b.store = extra.s || 0;
         b.vehicle = this.makeVehicle(b);
+        bakeStatic(b.vehicle.group, refsOf(b.vehicle, b.vehicle.group));
         this.docks.push(b);
       }
     }
@@ -530,6 +533,7 @@ export class Buildings {
     glow.position.copy(lamp.position); glow.scale.set(1.5, 1.5, 1);
     b.dyn.add(arm, lamp, cap, glow);
     b.lamps.push(glow);
+    bakeStatic(b.dyn, b.flaps);
   }
 
   // приёмное окно: рамка, тёмный «тоннель» внутрь и резиновые шторки

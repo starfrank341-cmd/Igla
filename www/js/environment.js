@@ -79,11 +79,12 @@ export function addEnvironment(scene) {
   const vcol = new THREE.MeshLambertMaterial({ vertexColors: true });
   const flat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const blobs = [];
+  let flowers = null;
 
   // ---------- цветы ----------
   {
     const head = new THREE.IcosahedronGeometry(0.06, 0);
-    const stem = new THREE.CylinderGeometry(0.008, 0.008, 0.24, 3);
+    const stem = new THREE.CylinderGeometry(0.008, 0.008, 0.24, 3, 1, true); // без торцов — их не видно
     const geo = merge([{ geo: stem, color: 0x3f7a2a, m: M(0, 0.12, 0) }, { geo: head, color: 0xffffff, m: M(0, 0.25, 0, 0, 0, 0, 1, 0.6, 1) }]);
     // белые/жёлтые цвета задаём через instanceColor — стебель будет подкрашен тоже, поэтому оттенки мягкие
     const palette = [0xffffff, 0xfff07a, 0xd9a6ff, 0xff9ab8, 0x9ec8ff];
@@ -94,7 +95,7 @@ export function addEnvironment(scene) {
       const k = 1 + (Math.random() * 6 | 0);
       for (let j = 0; j < k && list.length < 2200; j++) list.push({ x: cx + rnd(-1.2, 1.2), z: cz + rnd(-1.2, 1.2), s: rnd(0.7, 1.3), ry: rnd(0, 6), c: palette[(cx * 7 + cz * 3 & 0xffff) % palette.length] });
     }
-    instanced(geo, vcol, list, scene, t => _c.set(t.c));
+    flowers = instanced(geo, vcol, list, scene, t => _c.set(t.c));
   }
 
   // ---------- кусты ----------
@@ -280,6 +281,7 @@ export function addEnvironment(scene) {
 
   const dayMount = new THREE.Color(0x8fa9c4), nightMount = new THREE.Color(0x1a2438);
   return {
+    flowers,
     update(time, night, dt) {
       blades.rotation.z -= dt * 0.6;
       pond.userData.water.color.setHSL(0.57, 0.5, 0.42 + Math.sin(time * 0.7) * 0.02 - night * 0.25);

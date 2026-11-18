@@ -456,3 +456,6 @@ b, .cn, .pill, .menu-row button, .tab, .buy { font-weight: 700; }
 .ach b { flex: 1; font-weight: 700; }
 .menu-row { gap: 6px; }
 .menu-row button { padding: 7px 12px; font-size: 13.5px; min-width: 112px; }
+.settings label.sens { display: flex; align-items: center; gap: 8px; }
+.settings label.sens input[type=range] { width: 130px; accent-color: #f0a030; }
+.settings label.sens b { min-width: 2.2em; }
