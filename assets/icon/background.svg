@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f7fd6"/><stop offset="0.62" stop-color="#8fcaf3"/><stop offset="1" stop-color="#d6f0ff"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.18" cy="0.16" r="0.42">
+      <stop offset="0" stop-color="#fff7d0" stop-opacity="1"/><stop offset="0.18" stop-color="#ffe9a0" stop-opacity="0.85"/><stop offset="1" stop-color="#ffe9a0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7cc44a"/><stop offset="1" stop-color="#3f8a2a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)"/>
+  <rect width="512" height="512" fill="url(#sun)"/>
+  <path d="M0 360 Q 120 330 256 352 T 512 340 V 512 H 0 Z" fill="#5fae3c"/>
+  <path d="M0 392 Q 160 372 300 388 T 512 380 V 512 H 0 Z" fill="url(#grass)"/>
+</svg>

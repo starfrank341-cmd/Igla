@@ -38,6 +38,24 @@ if 'signingConfigs' not in s:
 open(path, 'w').write(s)
 PY
 
+# иконка (обычная, круглая, адаптивная) и заставка
+RES=android/app/src/main/res
+for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+  cp assets/icon/android/mipmap-$d/*.png "$RES/mipmap-$d/"
+done
+for f in ic_launcher ic_launcher_round; do
+  cat > "$RES/mipmap-anydpi-v26/$f.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+XML
+done
+for d in "$RES"/drawable*; do
+  [ -f "$d/splash.png" ] && cp assets/icon/splash.png "$d/splash.png"
+done
+
 # версия игры видна в настройках
 echo "window.GAME_BUILD = '${VERSION_NAME}';" > www/version.js
 echo "Android: ориентация, полный экран, подпись и версия ${VERSION_NAME} (${VERSION_CODE}) настроены"

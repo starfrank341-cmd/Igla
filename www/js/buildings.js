@@ -332,17 +332,34 @@ export class Buildings {
     }
     g.add(body, cab, roof, tank, rotor);
     g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-    const [dx, dz] = DIRS[dock.dir];
-    g.position.set(dock.cx - dx * 1.1, 0, dock.cz - dz * 1.1);
+    const ps = this.parkSpot(dock);
+    g.position.set(ps.x, 0, ps.z);
     this.scene.add(g);
     return { group: g, tank, rotor, wheels, mode: 'idle', col: null, hay: 0, acc: 0, heading: 0 };
   }
 
   // ---------- логика ----------
+  // конвейер, к которому подключён гараж: любой соседний вплотную, кроме ведущего обратно в гараж
   connected(dock) {
-    const [dx, dz] = DIRS[dock.dir];
-    const f = this.at(dock.x + dx, dock.z + dz);
-    return f && f.type === 'conveyor' ? f : null;
+    for (const [dx, dz] of DIRS) {
+      const f = this.at(dock.x + dx, dock.z + dz);
+      if (!f || f.type !== 'conveyor') continue;
+      const [fx, fz] = DIRS[f.dir];
+      if (f.x + fx === dock.x && f.z + fz === dock.z) continue; // лента смотрит в гараж
+      return f;
+    }
+    return null;
+  }
+
+  // где машина паркуется для разгрузки: свободная клетка рядом с гаражом (лучше напротив конвейера)
+  parkSpot(dock) {
+    const out = this.connected(dock);
+    const order = out ? [[dock.x - (out.x - dock.x), dock.z - (out.z - dock.z)]] : [];
+    for (const [dx, dz] of DIRS) order.push([dock.x + dx, dock.z + dz]);
+    for (const [x, z] of order) {
+      if (!this.at(x, z) && Math.hypot(x, z) > STACK.radius + 0.8) return { x, z, hx: dock.x - x, hz: dock.z - z };
+    }
+    return { x: dock.x - 1, z: dock.z, hx: 1, hz: 0 };
   }
 
   entryFree(c) { const last = c.items[c.items.length - 1]; return !last || last.p >= 0.5; }
@@ -398,6 +415,7 @@ export class Buildings {
     for (const d of this.docks) {
       const out = this.connected(d);
       d.warn.visible = !out;
+      if (out) d.group.rotation.y = -Math.atan2(out.z - d.z, out.x - d.x); // жёлоб смотрит на ленту
       if (d.warn.visible) { d.warn.rotation.y += dt * 3; d.warn.position.y = 1.6 + Math.sin(time * 6) * 0.1; }
       if (out && d.store > 0 && this.entryFree(out)) {
         const h = Math.min(BUNDLE, d.store);
@@ -432,8 +450,9 @@ export class Buildings {
   updateVehicle(d, dt) {
     const v = d.vehicle, g = v.group, st = this.stack;
     const cap = this.harv.cap;
-    const [ddx, ddz] = DIRS[d.dir];
-    const parkX = d.cx - ddx * 1.1, parkZ = d.cz - ddz * 1.1;
+    d.parkT = (d.parkT || 0) - dt;
+    if (!d.park || d.parkT <= 0) { d.park = this.parkSpot(d); d.parkT = 1; }
+    const parkX = d.park.x, parkZ = d.park.z;
     switch (v.mode) {
       case 'idle':
         if (v.hay >= cap || (st.remaining === 0 && v.hay > 0)) { v.mode = 'return'; break; }
@@ -466,7 +485,7 @@ export class Buildings {
         break;
       }
       case 'return':
-        if (this.driveTo(v, parkX, parkZ, dt)) { v.mode = 'unload'; v.heading = Math.atan2(ddz, ddx); }
+        if (this.driveTo(v, parkX, parkZ, dt)) { v.mode = 'unload'; v.heading = Math.atan2(d.park.hz, d.park.hx); }
         break;
       case 'unload': {
         const storeCap = cap * 2;

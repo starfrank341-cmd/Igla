@@ -34,16 +34,15 @@ export const TOOLS = {
   shovel:   { name: 'Вилы',            icon: '🔱', price: 150,  desc: 'Берут солому сразу из нескольких пучков.' },
   detector: { name: 'Металлоискатель', icon: '📡', price: 400,  desc: 'Пищит тем чаще, чем ближе к тебе спрятанная игла.' },
   magnet:   { name: 'Магнит',          icon: '🧲', price: 3000, desc: 'Нажми на стог — вытянет спрятанные иглы в радиусе. Перезарядка.' },
-  xray:     { name: 'Рентген',         icon: '👁️', price: 6000, desc: 'На несколько секунд показывает все иглы сквозь сено.' },
   lighter:  { name: 'Зажигалка',       icon: '🔥', price: null, desc: 'Выплавлена из всех игл стога. Нажми на стог, чтобы сжечь его!' },
 };
-export const TOOL_ORDER = ['hand', 'shovel', 'detector', 'magnet', 'xray', 'lighter'];
-export const COOLDOWNS = { magnet: 15, xray: 25 };
+export const TOOL_ORDER = ['hand', 'shovel', 'detector', 'magnet', 'lighter'];
+export const COOLDOWNS = { magnet: 15 };
 
 // Постройки (ставятся на сетку 1×1 м)
 export const BUILDINGS = {
   conveyor:  { name: 'Конвейер',   icon: '➡️', price: 15,   size: 1, rotate: true, desc: 'Везёт сено по направлению стрелки. Последний конвейер направь в скупку.' },
-  harvester: { name: MACHINE_NAME, icon: '🚜', price: 1000, priceMult: 1.6, size: 1, rotate: true, desc: 'Гараж с машиной: она сама разгребает стог. Сено выгружается на конвейер перед гаражом — без конвейера машина встанет.' },
+  harvester: { name: MACHINE_NAME, icon: '🚜', price: 1000, priceMult: 1.6, size: 1, desc: 'Гараж с машиной: она сама разгребает стог. Поставь конвейер вплотную к гаражу с любой стороны — он подключится сам. Без конвейера машина встанет.' },
   seller:    { name: 'Скупка',     icon: '🏚️', price: 400,  size: 2, desc: 'Покупает сено. Принимает с конвейера или из корзины (нажми на неё).' },
   scanner:   { name: 'Сканер',     icon: '🛰️', price: 800,  size: 1, max: 1, desc: 'Обнаруживает выпавшие из сена иглы и подсвечивает их лучом.' },
   cauldron:  { name: 'Котёл',      icon: '🫕', price: 2000, size: 1, max: 1, noDemolish: true, desc: 'Переплавляет иглы. Из всех игл стога выплавляется зажигалка.' },
@@ -65,7 +64,6 @@ export const UPGRADES = {
   harvCap:      { name: 'Бак сеноедов',       icon: '🛢️', max: 15, base: 500,  mult: 1.5,  value: l => 60 + l * 40,   req: 'harvester', fmt: v => `${v} шт` },
   scanner:      { name: 'Дрон-сборщик сканера', icon: '🛸', max: 10, base: 1500, mult: 1.7, value: l => l,             req: 'scanner',  fmt: v => v === 0 ? 'нет' : `ур. ${v} (${(8 / v).toFixed(1)} с)` },
   magnet:       { name: 'Радиус магнита',     icon: '🧲', max: 10, base: 2500, mult: 1.6,  value: l => 1.5 + l * 0.35, req: 'magnet',   fmt: v => `${v.toFixed(1)} м` },
-  xray:         { name: 'Длительность рентгена', icon: '👁️', max: 10, base: 4000, mult: 1.6, value: l => 3 + l,   req: 'xray',     fmt: v => `${v} с` },
   luck:         { name: 'Удача (редкие иглы)', icon: '🍀', max: 20, base: 800,  mult: 1.65, value: l => l,                         fmt: v => `+${v * 6}%` },
 };
 

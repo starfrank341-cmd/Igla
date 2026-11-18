@@ -67,7 +67,6 @@ export class UI {
       const cd = b.querySelector('.cd');
       if (cd.textContent !== txt) cd.textContent = txt;
       b.classList.toggle('cooling', left > 0);
-      if (id === 'xray') b.classList.toggle('on', this.game.xrayActive());
     }
   }
 

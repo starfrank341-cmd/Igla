@@ -47,7 +47,6 @@ let meltT = 0;
 const game = {
   stack, needles, buildings, player, camera,
   cooldowns: {},
-  xrayUntil: 0,
   build: null, // {type, x, z, dir}
   pixelRatio: 1,
   maxPixelRatio: 1,
@@ -62,7 +61,6 @@ const game = {
     resize();
   },
 
-  xrayActive() { return time < this.xrayUntil; },
   hasBuilding(t) { return buildings.list.some(b => b.type === t); },
   hasReq(r) { return TOOLS[r] ? !!state.owned[r] : this.hasBuilding(r); },
 
@@ -79,14 +77,6 @@ const game = {
       ui.toast(`${t.icon} ${t.name} — купи в магазине за $${fmt(t.price)}`, 'info');
       return;
     }
-    if (id === 'xray') {
-      if (this.cooldowns.xray > time) { sfx.error(); return; }
-      this.xrayUntil = time + up('xray');
-      this.cooldowns.xray = time + COOLDOWNS.xray;
-      sfx.xray();
-      ui.toast(`👁️ Рентген на ${up('xray')} с`, 'info');
-      return;
-    }
     state.tool = id;
     ui.toast(`${TOOLS[id].icon} ${TOOLS[id].name}: ${TOOLS[id].desc}`, 'info');
   },
@@ -96,7 +86,7 @@ const game = {
     if (!t || !t.price || state.owned[id] || state.money < t.price) { sfx.error(); return; }
     state.money -= t.price;
     state.owned[id] = true;
-    state.tool = id === 'xray' ? state.tool : id;
+    state.tool = id;
     sfx.buy();
     ui.toast(`Куплено: ${t.icon} ${t.name}`, 'good');
     this.save();
@@ -513,7 +503,7 @@ function interactBuilding(b) {
       const v = b.vehicle;
       const conn = buildings.connected(b);
       ui.toast(`🚜 ${MACHINE_NAME}: бак ${Math.floor(v.hay)}/${buildings.harv.cap}, в гараже ${Math.floor(b.store)}. ` +
-        (conn ? 'Подключён к конвейеру ✅' : '❗ Не подключён: поставь конвейер перед гаражом (по стрелке) и доведи до скупки.'), conn ? 'info' : 'warn');
+        (conn ? 'Подключён к конвейеру ✅' : '❗ Не подключён: поставь конвейер вплотную к гаражу (с любой стороны) и доведи до скупки.'), conn ? 'info' : 'warn');
       return;
     }
     case 'scanner':
@@ -705,7 +695,7 @@ function frame() {
   stack.update(dt, time, player.pos);
   const scanner = buildings.list.find(b => b.type === 'scanner');
   needles.setScanner(!!scanner);
-  needles.setXray(state.admin.showNeedles || game.xrayActive());
+  needles.setXray(state.admin.showNeedles); // рентгена в игре нет — только в админ-меню
   if (scanner) {
     scanner.drone.visible = state.upgrades.scanner > 0;
     scanner.drone.position.y = 3.2 + Math.sin(time * 3) * 0.1;

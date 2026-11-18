@@ -88,7 +88,7 @@ export class ViewModel {
     if (this.tool === id) return;
     this.tool = id;
     this.grip.clear();
-    if (id === 'hand' || id === 'xray') return;
+    if (id === 'hand') return;
     if (!this.tools[id]) this.tools[id] = this.makeTool(id);
     this.grip.add(this.tools[id]);
   }
