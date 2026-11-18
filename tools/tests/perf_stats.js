@@ -1,0 +1,43 @@
+const { chromium, devices } = require('playwright');
+require('fs').mkdirSync(require('path').join(__dirname, 'out'), { recursive: true });
+(async () => {
+  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const page = await (await browser.newContext({ ...devices['Pixel 7 landscape'] })).newPage();
+  const logs = []; page.on('pageerror', e => logs.push('PAGEERROR: ' + e.message + (e.stack||'').slice(0,300)));
+  await page.goto('http://localhost:8765/index.html');
+  await page.evaluate(() => localStorage.clear()); await page.reload();
+  await page.waitForFunction(() => window.__game, null, { timeout: 60000 });
+  const info = () => page.evaluate(async () => { const R = __game.world.renderer, i = R.info; i.autoReset = false; await new Promise(r => requestAnimationFrame(r)); i.reset(); await new Promise(r => requestAnimationFrame(r)); i.autoReset = true; return JSON.stringify({ calls: i.render.calls, tris: i.render.triangles, pr: __game.pixelRatio }); });
+  await page.evaluate(() => { __game.admin('merchant'); });
+  await page.waitForTimeout(2000);
+  await page.evaluate(() => { const p = __game.events.cart.position; __game.player.pos.set(p.x + 6, 0, p.z + 4); __controls.yaw = Math.atan2(-4, -6); __controls.pitch = 0; });
+  await page.waitForTimeout(4000);
+  console.log('merchant view', await info());
+  await page.evaluate(() => { __game.player.pos.set(36, 0, -16); __controls.yaw = Math.atan2(12, -32); __controls.pitch = 0.04; });
+  await page.waitForTimeout(3000);
+  console.log('farm view', await info());
+  await page.addStyleTag({ content: '#toasts,#hint,#wp,#btnAdmin{display:none!important}' });
+  await page.evaluate(() => { __game.admin('time', '0.96'); __game.player.pos.set(28, 0, 7); __controls.yaw = Math.atan2(-9, -2.5); __controls.pitch = 0.04; });
+  await page.waitForTimeout(5000);
+  await page.screenshot({ path: require('path').join(__dirname, 'out') + '/night_new.png', timeout: 120000 });
+  await page.evaluate(() => { __game.admin('time', '0.0'); __game.player.pos.set(32, 0, 10); __controls.yaw = Math.atan2(-10, -32); __controls.pitch = 0.1; });
+  await page.waitForTimeout(5000);
+  await page.screenshot({ path: require('path').join(__dirname, 'out') + '/night_new2.png', timeout: 120000 });
+  // настройки
+  await page.evaluate(() => { __game.admin('time', '0.4'); });
+  await page.click('text=Магазин', { force: true });
+  await page.waitForTimeout(2500);
+  const tabs = await page.$$eval('[data-act^="tab:"]', els => els.map(e => e.dataset.act));
+  console.log(tabs.join(','));
+  const setTab = tabs.find(t => /set|opt|настр/i.test(t)) || tabs[tabs.length - 1];
+  await page.click(`[data-act="${setTab}"]`, { force: true });
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => { const el = document.querySelector('[data-set="sens"]'); el && el.scrollIntoView(); });
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: require('path').join(__dirname, 'out') + '/settings_new.png', timeout: 120000 });
+  // двигаем ползунок
+  const r = await page.evaluate(() => { const el = document.querySelector('[data-set="sens"]'); el.value = '1.8'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return [__controls.sens, document.getElementById('sensVal').textContent, JSON.parse(localStorage.getItem('igla_save_v3') || '{}').settings]; });
+  console.log('sens', JSON.stringify(r));
+  console.log(logs.join('\n'));
+  await browser.close();
+})();

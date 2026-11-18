@@ -96,6 +96,8 @@
   дверь — на стороне без лент.
 - Руки (hands.js + viewmodel.js): плечо → локоть → запястье, локоть считает двухзвенный IK (`solveArm`);
   позы и движения инструментов — `POSES` (w — запястье в осях камеры, r — поворот кисти, anim(k) — действие).
+- `tools/tests/` — проверочные Playwright-скрипты (снимок модели, нагрузка/треугольники, отсев стога вкл/выкл,
+  уровни графики, сравнение FPS двух версий, стройка конвейера, тапы/поджог); описание — `tools/tests/README.md`.
 - `tools/viewer.html` — просмотрщик моделей без игры: из корня репо `python3 -m http.server 8770` →
   `/tools/viewer.html?m=merchant|seller|harvester|vehicle|cauldron|scanner|conveyor|animals&yaw&pitch&dist&tx&ty&tz&frames`.
 - `merchant.js`: процедурные ткани (лён, твид, фартук со строчкой, шерсть ослика, попона), торговец с суставами,
