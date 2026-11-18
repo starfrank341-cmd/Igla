@@ -21,8 +21,11 @@ import { sfx, vibrate } from './audio.js';
 try { await Promise.race([Promise.all([document.fonts.load('900 32px Rubik'), document.fonts.load('700 16px Rubik')]), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
 
 const DAY_LENGTH = 720; // секунд на сутки
+// сборка для магазина: без админ-меню и тестовых настроек
+const STORE = window.GAME_FLAVOR === 'store';
 const canvas = document.getElementById('c');
 const hadSave = loadState();
+if (STORE) Object.assign(state.admin, { showNeedles: false, timeScale: 1, daySpeed: 1 });
 const world = createWorld(canvas, state.settings.quality);
 const { renderer, scene, camera } = world;
 renderer.autoClear = false;
@@ -235,6 +238,7 @@ const game = {
   },
 
   admin(cmd, arg) {
+    if (STORE) return;
     switch (cmd) {
       case 'money1k': state.money += 1000; break;
       case 'money100k': state.money += 1e5; break;
@@ -434,6 +438,20 @@ animals.onCrowSteal = () => {
   state.basket -= n;
   if (n) { sfx.caw(); ui.toast(`🐦 Ворона утащила ${n} соломинок!`, 'warn'); }
   return n;
+};
+// место для повозки торговца: у края поля, где нет построек (повозка ~6×3 м)
+events.pickSpot = () => {
+  const R = STACK.radius;
+  for (const r of [R + 9, R + 13, R + 17, R + 22]) {
+    for (let i = 0; i < 24; i++) {
+      const a = -0.35 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.26;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      let free = true;
+      for (let dx = -4; dx <= 4 && free; dx++) for (let dz = -3; dz <= 3; dz++) if (buildings.at(Math.round(x + dx), Math.round(z + dz))) { free = false; break; }
+      if (free) return { x, z, ry: -a - Math.PI / 2 };
+    }
+  }
+  return null;
 };
 // предложения торговца
 events.makeOffers = () => {
@@ -836,7 +854,7 @@ function adaptQuality(dt) {
     if (fps < 40 && game.pixelRatio > 0.7) { game.pixelRatio = Math.max(0.7, game.pixelRatio - 0.2); resize(); }
     else if (fps > 57 && game.pixelRatio < game.maxPixelRatio) { game.pixelRatio = Math.min(game.maxPixelRatio, game.pixelRatio + 0.1); resize(); }
     perfAcc = 0; perfFrames = 0;
-    if (state.admin.fps) document.getElementById('fps').textContent = `${fps.toFixed(0)} FPS · x${game.pixelRatio.toFixed(2)} · пучков ${stack.visCount}`;
+    if (state.admin.fps || state.settings.fps) document.getElementById('fps').textContent = `${fps.toFixed(0)} FPS · x${game.pixelRatio.toFixed(2)} · пучков ${stack.visCount}`;
   }
 }
 
@@ -991,5 +1009,4 @@ addEventListener('pointerdown', function goLandscape() {
   }
 }, { once: false });
 addEventListener('pagehide', () => game.save());
-window.__game = game;
-window.__controls = controls;
+if (!STORE) { window.__game = game; window.__controls = controls; }

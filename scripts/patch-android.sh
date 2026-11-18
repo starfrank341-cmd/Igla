@@ -57,5 +57,7 @@ for d in "$RES"/drawable*; do
 done
 
 # версия игры видна в настройках
-echo "window.GAME_BUILD = '${VERSION_NAME}';" > www/version.js
-echo "Android: ориентация, полный экран, подпись и версия ${VERSION_NAME} (${VERSION_CODE}) настроены"
+# FLAVOR=store — сборка для магазина (без админ-меню); иначе — тестовая
+FLAVOR="${FLAVOR:-dev}"
+echo "window.GAME_BUILD = '${VERSION_NAME}'; window.GAME_FLAVOR = '${FLAVOR}';" > www/version.js
+echo "Android: ориентация, полный экран, подпись и версия ${VERSION_NAME} (${VERSION_CODE}, ${FLAVOR}) настроены"

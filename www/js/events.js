@@ -56,6 +56,9 @@ export class Events {
         this.merchantLeft = 180;
         this.merchantT = rnd(420, 720);
         this.offers = this.makeOffers ? this.makeOffers() : [];
+        // встать на свободное от построек место
+        const spot = this.pickSpot && this.pickSpot();
+        if (spot) { this.cart.position.set(spot.x, 0, spot.z); this.cart.rotation.y = spot.ry; }
         this.bought = false;
         this.cart.visible = true;
         this.onToast && this.onToast('🛒 <b>Приехал торговец!</b> У него есть выгодные предложения — подойди к повозке', 'good');

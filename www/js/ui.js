@@ -28,6 +28,7 @@ export class UI {
     $('btnCol').onclick = () => this.open('needles');
     $('btnQuests').onclick = () => this.open('quests');
     $('btnAdmin').onclick = () => this.open('admin');
+    if (window.GAME_FLAVOR === 'store') $('btnAdmin').remove();
     $('btnJump').addEventListener('pointerdown', e => { e.preventDefault(); game.player.jump(); });
     // спринт — переключатель (палец занят джойстиком, держать неудобно)
     $('btnSprint').addEventListener('pointerdown', e => { e.preventDefault(); game.toggleSprint(); });
@@ -114,7 +115,7 @@ export class UI {
     $('hint').classList.toggle('hidden', !hint);
     if (hint) this.setText('hint', hint);
 
-    $('fps').classList.toggle('hidden', !state.admin.fps);
+    $('fps').classList.toggle('hidden', !(state.admin.fps || state.settings.fps));
     $('buildBar').classList.toggle('hidden', !g.build);
     if (g.build) {
       const def = g.build.type === 'demolish' ? { name: 'Снос', icon: '🧨' } : BUILDINGS[g.build.type];
@@ -260,8 +261,10 @@ export class UI {
     h += `<div class="settings">
       <label><input type="checkbox" data-set="sound" ${state.settings.sound ? 'checked' : ''}> Звук</label>
       <label><input type="checkbox" data-set="vibro" ${state.settings.vibro ? 'checked' : ''}> Вибрация</label>
+      <label><input type="checkbox" data-set="fps" ${state.settings.fps ? 'checked' : ''}> FPS</label>
       <label>Графика: <select data-set="quality">${Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${state.settings.quality === k ? 'selected' : ''}>${q.name}</option>`).join('')}</select></label>
     </div>
+    <p class="cd2">🔒 Игра не собирает и никуда не отправляет данные: прогресс хранится только на этом устройстве. Работает без интернета.</p>
     <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — больше травы и деталей сена, сглаживание. Если игра тормозит, выбери «Среднюю» или «Низкую». Сглаживание меняется после перезапуска.</p>`;
     return h;
   }

@@ -38,11 +38,21 @@ jobs:
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk ../igla-v-stoge.apk
 
+      - name: Собрать APK для RuStore (без админ-меню)
+        run: |
+          FLAVOR=store bash scripts/patch-android.sh
+          npx cap sync android
+          cd android
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../igla-v-stoge-rustore.apk
+
       - name: Загрузить APK (артефакт)
         uses: actions/upload-artifact@v4
         with:
           name: igla-v-stoge-apk
-          path: igla-v-stoge.apk
+          path: |
+            igla-v-stoge.apk
+            igla-v-stoge-rustore.apk
 
       - name: Опубликовать APK в релиз
         uses: softprops/action-gh-release@v2
@@ -50,9 +60,13 @@ jobs:
           tag_name: apk-${{ github.ref_name == 'main' && 'latest' || 'dev' }}
           name: Игла в стоге (${{ github.ref_name }})
           prerelease: true
-          files: igla-v-stoge.apk
+          files: |
+            igla-v-stoge.apk
+            igla-v-stoge-rustore.apk
           body: |
-            Скачай igla-v-stoge.apk на телефон и установи (разреши установку из неизвестных источников).
+            igla-v-stoge.apk — тестовая версия (с админ-меню ⚙️).
+            igla-v-stoge-rustore.apk — версия для публикации в RuStore (без админ-меню).
+            Скачай нужный файл на телефон и установи (разреши установку из неизвестных источников).
             Новые версии ставятся поверх старой — удалять игру не нужно, прогресс сохраняется.
             Версия 0.4.${{ github.run_number }}.
             Сборка из коммита ${{ github.sha }}.

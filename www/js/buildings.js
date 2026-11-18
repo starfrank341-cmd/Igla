@@ -890,7 +890,7 @@ export class Buildings {
         b.fill += (want - b.fill) * Math.min(1, dt * 2);
         const show = b.fill > 0.01;
         b.liquid.visible = b.meltGlow.visible = show;
-        const h = 0.1 + b.fill * 0.55;
+        const h = 0.3 + b.fill * 0.32; // даже немного расплава видно над краем, полный котёл — почти до краёв
         const r = this.potRadiusAt(b, h) - 0.02;
         b.liquid.position.y = b.potY + h;
         b.liquid.scale.set(r, r, 1);

@@ -21,7 +21,11 @@
   versionCode = номер сборки GitHub → новый APK ставится поверх старого. Не менять ключ и applicationId,
   иначе обновление поверх перестанет работать. Пишет `www/version.js` (версия в Магазине → настройки).
 - APK собирает GitHub Actions (`.github/workflows/android.yml`) при каждом пуше → артефакт и pre-release
-  `apk-dev` / `apk-latest`. Локально Android SDK недоступен (dl.google.com закрыт прокси).
+  `apk-dev` / `apk-latest`. Две сборки: `igla-v-stoge.apk` (тестовая, с админ-меню) и
+  `igla-v-stoge-rustore.apk` (`FLAVOR=store` → `window.GAME_FLAVOR='store'`: нет кнопки ⚙️, `game.admin` выключен,
+  `window.__game` не публикуется, тестовые настройки state.admin сбрасываются).
+- `store/` — материалы для RuStore: скриншоты 1920×1080, описание, политика конфиденциальности, инструкция.
+  Скриншоты снимаются Playwright'ом (viewport 960×540, deviceScaleFactor 2) со скрытыми #btnAdmin,#toasts,#hint,#scanAlert,#wp. Локально Android SDK недоступен (dl.google.com закрыт прокси).
 
 - Иконка и заставка: генератор `assets/icon/make_icon.py` → `icon.svg`/`foreground.svg`/`background.svg`
   (стог из ~3600 соломинок, стекающих от макушки, светотень по «пучкам», рваный край). PNG:
@@ -61,7 +65,8 @@
   поштучно: при загрузке раскладываются заново (`state.findsLeft`).
 - `quests.js` — 3 задания дня (`state.quests`, по дате), серия входов (`state.streak`, бонус до 7 дней),
   достижения (`ACHIEVEMENTS` в config.js, награда — пепел). Прогресс: `quests.track(type, n)` из main.js.
-- `events.js` — «Золотой час» (сено x2, 2 мин, `runtime.golden`) и торговец (повозка, 3 предложения, одна покупка).
+- `events.js` — «Золотой час» (сено x2, 2 мин, `runtime.golden`) и торговец (повозка, 3 предложения, одна покупка);
+  место для повозки выбирает `events.pickSpot` (main.js) — свободное от построек.
 - `weather.js` — ясно → дождь (капли-линии вокруг камеры, `runtime.rain` замедляет сеноеды, ветер в траве,
   `world.overcast`) → радуга (шейдерное кольцо напротив солнца) → ясно. Звук дождя — `sfx.rain(k)`.
 - `animals.js` — курицы (кол-во `state.chickens`, тап — покормить соломой), кот (тап — «мур», раз в минуту $),
