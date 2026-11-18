@@ -1,6 +1,7 @@
 // HTML-интерфейс поверх 3D: HUD, инструменты, стройка, магазин, иглы, админ-меню.
 import { RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, STACK } from './config.js';
-import { state, up, needleScore, incomeMult, meltBonusOf, meltValueOf } from './state.js';
+import { state, up, needleScore, incomeMult, meltBonusOf, meltValueOf, perk, runtime } from './state.js';
+import { PERKS, ACHIEVEMENTS, FINDS } from './config.js';
 import { QUALITY } from './world.js';
 
 const $ = id => document.getElementById(id);
@@ -25,6 +26,7 @@ export class UI {
     $('btnBuild').onclick = () => this.open('build');
     $('btnShop').onclick = () => this.open('shop');
     $('btnCol').onclick = () => this.open('needles');
+    $('btnQuests').onclick = () => this.open('quests');
     $('btnAdmin').onclick = () => this.open('admin');
     $('btnJump').addEventListener('pointerdown', e => { e.preventDefault(); game.player.jump(); });
     // спринт — переключатель (палец занят джойстиком, держать неудобно)
@@ -88,8 +90,20 @@ export class UI {
     const pct = totalStraws ? (g.stack.strawsLeft / totalStraws) * 100 : 0;
     this.setText('stackPct', (pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)) + '%');
     this.setText('multVal', `x${incomeMult().toFixed(2)}`);
-    this.setText('lvl', `Стог №${state.stackLevel}`);
-    this.setText('clock', g.world.clockText());
+    const mod = g.stackMod();
+    this.setText('lvl', `Стог №${state.stackLevel}${mod.name ? ' · ' + mod.name : ''}`);
+    this.setText('clock', g.weather.k > 0.5 ? g.world.clockText().replace(/^\S+/, '🌧️') : g.world.clockText());
+    // таймеры событий
+    const evs = [];
+    if (g.events.goldenActive) evs.push(`<span class="ev gold">✨ Золотой час · ${g.events.fmtLeft(g.events.goldenLeft)}</span>`);
+    if (g.events.merchantHere) evs.push(`<span class="ev merch">🛒 Торговец · ${g.events.fmtLeft(g.events.merchantLeft)}</span>`);
+    if (runtime.luckBuff > 0) evs.push(`<span class="ev luck">🍀 Удача · ${g.events.fmtLeft(runtime.luckBuff)}</span>`);
+    const evh = evs.join('');
+    if (this.last.ev !== evh) { this.last.ev = evh; $('events').innerHTML = evh; }
+    // значок готовых наград на кнопке «Задания»
+    const ready = g.quests.readyCount();
+    this.setText('qBadge', ready ? String(ready) : '');
+    $('qBadge').classList.toggle('hidden', !ready);
 
     const ground = g.needles.list.filter(n => n.state === 'ground').length;
     const showScan = g.hasBuilding('scanner') && ground > 0;
@@ -177,7 +191,7 @@ export class UI {
     this.last.panelMoney = Math.floor(state.money);
     const body = $('panelBody');
     const scroll = body.scrollTop;
-    const titles = { build: '🏗️ Стройка', shop: '🛒 Магазин', needles: '🪡 Иглы', admin: '⚙️ Админ-меню' };
+    const titles = { build: '🏗️ Стройка', shop: '🛒 Магазин', needles: '🪡 Иглы и альбом', admin: '⚙️ Админ-меню', quests: '📋 Задания и достижения', merchant: '🛒 Торговец' };
     $('panelTitle').textContent = titles[this.panel] || '';
     body.innerHTML = this[this.panel + 'Html']();
     body.scrollTop = scroll;
@@ -209,10 +223,16 @@ export class UI {
   }
 
   shopHtml() {
-    const tabs = [['tools', 'Инструменты'], ['upgrades', 'Улучшения']];
+    const tabs = [['tools', 'Инструменты'], ['upgrades', 'Улучшения'], ['perks', '🔥 Пепел']];
     let h = `<div class="tabs">${tabs.map(([k, n]) => `<button class="tab ${this.shopTab === k ? 'on' : ''}" data-act="tab:${k}">${n}</button>`).join('')}</div>`;
     h += `<div class="bal">Баланс: <b>$${fmt(state.money)}</b> · Доход x${incomeMult().toFixed(2)}</div>`;
-    if (this.shopTab === 'tools') {
+    if (this.shopTab === 'perks') {
+      h += `<div class="best-card">🔥 Пепел: <b>${state.ash}</b><br><small>Пепел даётся за сожжённые стоги, задания и достижения. Бонусы постоянные.</small></div>`;
+      for (const [k, p] of Object.entries(PERKS)) {
+        const l = perk(k), max = l >= p.max, cost = p.cost(l);
+        h += this.card({ icon: p.icon, name: `${p.name} <span class="lvl">ур. ${l}/${p.max}</span>`, desc: p.desc, btn: max ? 'МАКС' : `🔥 ${cost}`, action: `perk:${k}`, disabled: max || state.ash < cost });
+      }
+    } else if (this.shopTab === 'tools') {
       for (const id of TOOL_ORDER) {
         const t = TOOLS[id];
         if (!t.price) continue;
@@ -246,6 +266,40 @@ export class UI {
     return h;
   }
 
+  questsHtml() {
+    const g = this.game;
+    const st = state.streak || { count: 1 };
+    let h = `<div class="best-card streak"><div class="big">${st.count}<small> дн.</small></div><div><b>${st.count === 1 ? 'Первый день' : `${st.count} дня подряд`}</b><br><small>Заходи каждый день — бонус за вход растёт до 7 дней. Пепел: 🔥 <b>${state.ash}</b></small></div></div>`;
+    h += `<div class="album-title">Задания на сегодня</div>`;
+    (state.quests ? state.quests.list : []).forEach((q, i) => {
+      const done = q.progress >= q.target;
+      h += `<div class="card quest ${q.claimed ? 'owned' : ''}">
+        <div class="ci">${q.claimed ? '✅' : done ? '🎁' : '📋'}</div>
+        <div class="cb"><div class="cn">${g.quests.text(q)}</div>
+          <div class="prog"><div style="width:${(q.progress / q.target) * 100}%"></div></div>
+          <div class="cd2">${q.progress} / ${q.target} · награда $${fmt(q.reward)}${q.ash ? ' + 🔥' + q.ash : ''}</div></div>
+        <button class="buy" data-act="claim:${i}" ${!done || q.claimed ? 'disabled' : ''}>${q.claimed ? 'Готово' : 'Забрать'}</button>
+      </div>`;
+    });
+    h += `<div class="album-title">Достижения <small>${Object.keys(state.achievements).length}/${ACHIEVEMENTS.length}</small></div><div class="achs">`;
+    for (const a of ACHIEVEMENTS) {
+      const on = state.achievements[a.id];
+      h += `<div class="ach ${on ? 'on' : ''}"><span>${on ? a.icon : '🔒'}</span><b>${a.name}</b><small>🔥${a.ash}</small></div>`;
+    }
+    h += `</div><p class="cd2">Находки в стоге: ${FINDS.map(f => f.icon + ' ' + f.name).join(', ')}. Они подбираются сами, если подойти близко.</p>`;
+    return h;
+  }
+
+  merchantHtml() {
+    const ev = this.game.events;
+    if (!ev.merchantHere) return '<p class="empty">Торговец уехал. Он вернётся позже!</p>';
+    let h = `<div class="best-card">🧔 «Здравствуй, фермер! Выбирай — продам что-то одно.»<br><small>Уедет через ${ev.fmtLeft(ev.merchantLeft)}. Баланс: $${fmt(state.money)}</small></div>`;
+    (ev.offers || []).forEach((o, i) => {
+      h += this.card({ icon: o.icon, name: o.title, desc: o.desc, btn: ev.bought ? 'Продано' : `$${fmt(o.price)}`, action: `offer:${i}`, disabled: ev.bought || state.money < o.price });
+    });
+    return h;
+  }
+
   needlesHtml() {
     const g = this.game;
     const list = state.carried.slice().sort((a, b) => needleScore(b) - needleScore(a));
@@ -257,7 +311,12 @@ export class UI {
       <div>Постоянный бонус от переплавки: <b>+${Math.round(state.meltBonus * 100)}%</b> к доходу</div>
       ${state.bestEver ? `<div>Лучшая найденная: <b style="color:${RARITIES[state.bestEver.r].color}">${RARITIES[state.bestEver.r].name} ${state.bestEver.q}%</b></div>` : ''}
     </div>`;
-    h += `<div class="rar-legend">${RARITIES.map(r => `<span style="color:${r.color}">● ${r.name}</span>`).join('')}</div>`;
+    // альбом: все редкости, неоткрытые — силуэтом
+    h += `<div class="album-title">📖 Альбом игл <small>${Object.keys(state.album).length}/6</small></div><div class="album">` + RARITIES.map(r => {
+      const a = state.album[r.id];
+      return a ? `<div class="alb on" style="--c:${r.color}"><div class="an">🪡</div><b style="color:${r.color}">${r.name}</b><small>найдено ${a.count} · лучшая ${a.best}%</small></div>`
+        : `<div class="alb"><div class="an">❔</div><b>???</b><small>ещё не найдена</small></div>`;
+    }).join('') + `</div>`;
     if (!list.length) h += `<p class="empty">В инвентаре нет игл. Найди их в стоге!</p>`;
     else h += `<p class="cd2">При себе (лучшие сверху — сравниваются автоматически). Отнеси в котёл 🫕:</p>`;
     list.forEach((n, i) => {
@@ -296,6 +355,12 @@ export class UI {
         <button data-act="adm:tpHome">Телепорт к котлу</button>
         <button data-act="adm:tpNeedle">Телепорт к игле</button>
         <button data-act="adm:cd">Сбросить перезарядки</button>
+        <button data-act="adm:golden">✨ Золотой час</button>
+        <button data-act="adm:merchant">🛒 Торговец</button>
+        <button data-act="adm:rain">🌧️ Погода дальше</button>
+        <button data-act="adm:crow">🐦 Ворона</button>
+        <button data-act="adm:ash">+10 пепла</button>
+        <button data-act="adm:newday">📅 Новый день</button>
       </div>
       <label class="row"><input type="checkbox" data-set="adm:showNeedles" ${a.showNeedles ? 'checked' : ''}> Видеть иглы сквозь сено</label>
       <label class="row"><input type="checkbox" data-set="adm:fps" ${a.fps ? 'checked' : ''}> Показывать FPS</label>
@@ -339,6 +404,9 @@ export class UI {
     else if (cmd === 'buy') g.buy(arg);
     else if (cmd === 'up') g.upgrade(arg);
     else if (cmd === 'build') { g.buildStart(arg); this.close(); return; }
+    else if (cmd === 'perk') g.buyPerk(arg);
+    else if (cmd === 'claim') g.claimQuest(+arg);
+    else if (cmd === 'offer') g.buyOffer(+arg);
     else if (cmd === 'adm') { if (g.admin(arg, arg2) === 'close') { this.close(); return; } }
     if (this.panel) this.render();
   }

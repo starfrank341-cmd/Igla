@@ -116,6 +116,15 @@ export function createWorld(canvas, qualityKey = 'high') {
       hemi.intensity = 0.58 + 0.37 * hd;
       // источник теней не опускается ниже ~20° — иначе тень стога накрывает всё поле
       if (_ld.y < 0.36) { _ld.y = 0.36; _ld.normalize(); }
+      // пасмурно/дождь: серее небо, слабее солнце, ближе туман
+      const oc = this.overcast || 0;
+      if (oc > 0.001) {
+        _c2.set(0x8a96a4).multiplyScalar(0.3 + 0.7 * day);
+        for (const k of ['top', 'mid', 'bottom']) skyMat.uniforms[k].value.lerp(_c2, oc * 0.75);
+        sun.intensity *= 1 - 0.6 * oc;
+        hemi.intensity *= 1 - 0.12 * oc;
+      }
+      scene.fog.near = 70 - 40 * oc; scene.fog.far = 230 - 110 * oc;
       const fogC = skyMat.uniforms.bottom.value;
       scene.fog.color.copy(fogC);
       renderer.setClearColor(fogC);
@@ -125,6 +134,8 @@ export function createWorld(canvas, qualityKey = 'high') {
       clouds.userData.mat.color.set(0x2a3550).lerp(_c2.set(0xffffff), day).lerp(_c2.set(0xffb38a), dusk * 0.5);
       clouds.userData.mat.emissive.set(0x080c16).lerp(_c2.set(0x9aa8b8), day);
       this.night = 1 - day;
+      if (oc > 0.001) clouds.userData.mat.color.lerp(_c2.set(0x6a7480).multiplyScalar(0.35 + 0.65 * day), oc * 0.8);
+      grass.material.userData.uWind.value = 1 + 1.6 * oc;
       this.lightDir = _ld;
     },
 
@@ -269,14 +280,16 @@ function addGrass(scene, count) {
   const geo = new THREE.ConeGeometry(0.05, 0.36, 3);
   geo.translate(0, 0.18, 0);
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  const uTime = { value: 0 };
+  const uTime = { value: 0 }, uWind = { value: 1 };
   mat.userData.uTime = uTime;
+  mat.userData.uWind = uWind;
   mat.onBeforeCompile = sh => {
     sh.uniforms.uTime = uTime;
-    sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    sh.uniforms.uWind = uWind;
+    sh.vertexShader = 'uniform float uTime; uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       float wph = instanceMatrix[3].x * 0.35 + instanceMatrix[3].z * 0.27;
-      transformed.x += sin(uTime * 1.8 + wph) * transformed.y * 0.22;
-      transformed.z += cos(uTime * 1.3 + wph) * transformed.y * 0.12;`);
+      transformed.x += (sin(uTime * 1.8 * uWind + wph) * 0.22 + (uWind - 1.0) * 0.12) * transformed.y * uWind;
+      transformed.z += cos(uTime * 1.3 * uWind + wph) * transformed.y * 0.12 * uWind;`);
   };
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);

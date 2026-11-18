@@ -429,3 +429,30 @@ b, .cn, .pill, .menu-row button, .tab, .buy { font-weight: 700; }
 #glLost small { opacity: .7; font-weight: 500; }
 #glLost .spin { width: 40px; height: 40px; border-radius: 50%; border: 4px solid rgba(255,255,255,.2); border-top-color: #ffc83a; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- v9: задания, альбом, события ---------- */
+.menu-row button { position: relative; }
+.badge { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; border-radius: 10px; background: #e8352c; color: #fff;
+  font-size: 12px; font-weight: 900; display: flex; align-items: center; justify-content: center; padding: 0 5px; border: 2px solid #fff; animation: pulse .8s infinite alternate; }
+#events { position: absolute; left: 10px; top: calc(env(safe-area-inset-top, 0px) + 50px); display: flex; flex-direction: column; gap: 5px; pointer-events: none !important; }
+.ev { background: var(--glass); border: 1px solid var(--glass-border); border-radius: 10px; padding: 4px 9px; font-size: 12.5px; font-weight: 700; box-shadow: var(--shadow); width: max-content; }
+.ev.gold { color: #ffe27a; border-color: rgba(255,210,90,.55); background: linear-gradient(90deg, rgba(120,90,10,.65), rgba(60,44,8,.55)); }
+.ev.merch { color: #e6d2ff; border-color: rgba(200,160,255,.45); }
+.ev.luck { color: #b9f5b0; }
+.album-title { font-weight: 900; margin: 12px 2px 6px; font-size: 15px; }
+.album-title small { opacity: .6; font-weight: 500; }
+.album { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.alb { background: rgba(255,255,255,.05); border: 1px dashed rgba(255,255,255,.18); border-radius: 12px; padding: 7px; text-align: center; font-size: 12px; display: flex; flex-direction: column; gap: 2px; opacity: .55; }
+.alb.on { opacity: 1; border: 1.5px solid var(--c); box-shadow: inset 0 0 14px rgba(255,255,255,.06); }
+.alb .an { font-size: 22px; }
+.alb small { opacity: .75; font-size: 10.5px; }
+.streak { display: flex; align-items: center; gap: 12px; }
+.streak .big { font-size: 26px; font-weight: 900; background: rgba(255,200,60,.18); border-radius: 12px; padding: 6px 10px; }
+.card.quest .prog { margin: 5px 0 3px; }
+.achs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+.ach { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.04); border-radius: 10px; padding: 6px 8px; font-size: 12px; opacity: .5; }
+.ach.on { opacity: 1; background: rgba(255,200,60,.12); }
+.ach span { font-size: 18px; }
+.ach b { flex: 1; font-weight: 700; }
+.menu-row { gap: 6px; }
+.menu-row button { padding: 7px 12px; font-size: 13.5px; min-width: 112px; }

@@ -69,6 +69,7 @@ function rustle(vol = 0.5, dur = 0.22) {
 }
 
 let lastPick = 0;
+let rainNode = null;
 export const sfx = {
   unlock() { ac(); },
   pick() {
@@ -83,6 +84,30 @@ export const sfx = {
     if (k <= 0) return;
     const v = 0.045 * k * k;
     tone(988, 0.06, 'square', v); tone(1319, 0.12, 'square', v, 0, 0.06);
+  },
+  // курица (громкость по расстоянию), кот, ворона, находка, золотой час
+  cluck(dist = 3) {
+    const v = 0.06 * Math.max(0, 1 - dist / 10);
+    if (v <= 0) return;
+    for (let i = 0; i < 3; i++) tone(700 + Math.random() * 150, 0.05, 'square', v, -200, i * 0.09);
+  },
+  meow() { tone(700, 0.35, 'sine', 0.08, 300); tone(1000, 0.25, 'sine', 0.05, -400, 0.2); },
+  caw() { for (let i = 0; i < 2; i++) tone(420, 0.18, 'sawtooth', 0.06, -180, i * 0.25); },
+  find() { tone(1320, 0.06, 'triangle', 0.08); tone(1760, 0.1, 'triangle', 0.08, 0, 0.06); tone(2093, 0.14, 'triangle', 0.06, 0, 0.12); },
+  golden() { [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.18, 'triangle', 0.08, 0, i * 0.09)); },
+  claim() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.12, 'square', 0.04, 0, i * 0.07)); },
+  // шум дождя (постоянный, громкость = сила дождя)
+  rain(k) {
+    if (!state.settings.sound || k < 0.02) { if (rainNode) rainNode.g.gain.value = 0; return; }
+    const c = ac(); if (!c) return;
+    if (!rainNode) {
+      const src = c.createBufferSource(); src.buffer = noise(c); src.loop = true;
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1800;
+      const g = c.createGain(); g.gain.value = 0;
+      src.connect(lp).connect(g).connect(c.destination); src.start();
+      rainNode = { src, g };
+    }
+    rainNode.g.gain.value = 0.05 * k;
   },
   // сеноед нашёл иглу: звон + чихание и остановка мотора
   stall() {

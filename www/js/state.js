@@ -1,5 +1,5 @@
 // Состояние игрока + сохранение в localStorage.
-import { GAME_VERSION, UPGRADES, RARITIES } from './config.js';
+import { GAME_VERSION, UPGRADES, RARITIES, PERKS } from './config.js';
 
 const SAVE_KEY = 'igla_save_v3';
 
@@ -24,7 +24,17 @@ function freshState() {
     buildings: null,        // [{t, x, z, d, s}]
     harvestersBuilt: 0,
     player: null,           // {x, y, z}
-    stats: { straws: 0, needles: 0, stacks: 0, earned: 0, melted: 0 },
+    stats: { straws: 0, needles: 0, stacks: 0, earned: 0, melted: 0, finds: 0, crows: 0, quests: 0, hand: 0 },
+    // прогресс-фичи
+    ash: 0,                 // пепел (престиж)
+    perks: {},              // уровни перков за пепел
+    album: {},              // {r: {count, best}}
+    achievements: {},       // {id: true}
+    quests: null,           // {date, list: [{type, target, progress, reward, ash, claimed}]}
+    streak: null,           // {last: 'YYYY-MM-DD', count}
+    stackMod: 'plain',
+    chickens: 4,
+    findsLeft: 0,
     stack: null,
     settings: { sound: true, vibro: true, quality: 'high' },
     admin: { showNeedles: false, timeScale: 1, fps: false },
@@ -40,7 +50,7 @@ export function loadState() {
     const data = JSON.parse(raw);
     const base = freshState();
     Object.assign(state, base, data);
-    for (const k of ['upgrades', 'owned', 'stats', 'settings', 'admin']) state[k] = Object.assign(base[k], data[k] || {});
+    for (const k of ['upgrades', 'owned', 'stats', 'settings', 'admin', 'perks', 'album', 'achievements']) state[k] = Object.assign(base[k], data[k] || {});
     return true;
   } catch (e) {
     console.warn('load failed', e);
@@ -59,7 +69,23 @@ export function resetState() {
   Object.assign(state, base);
 }
 
-export const up = key => UPGRADES[key].value(state.upgrades[key] || 0);
+// временные эффекты (не сохраняются): золотой час, бафф удачи от подковы, дождь
+export const runtime = { golden: false, luckBuff: 0, rain: 0, luckyNext: false };
+export const perk = k => state.perks[k] || 0;
+
+// значение улучшения с учётом перков за пепел
+export const up = key => {
+  const v = UPGRADES[key].value(state.upgrades[key] || 0);
+  switch (key) {
+    case 'hayPrice': return v * (1 + 0.1 * perk('goldHands'));
+    case 'basket': return Math.round(v * (1 + 0.2 * perk('bigBasket')));
+    case 'harvSpeed': return v * (1 + 0.1 * perk('turbo')) * (1 - 0.3 * runtime.rain);
+    case 'harvRate': return v * (1 + 0.1 * perk('turbo'));
+    default: return v;
+  }
+};
+// итоговая удача: улучшение + перк + особый стог + подкова
+export function luckTotal(modLuck = 0) { return up('luck') + 2 * perk('instinct') + modLuck + (runtime.luckBuff > 0 ? 5 : 0); }
 
 // Сила иглы для автоматического сравнения
 export function needleScore(n) {
@@ -67,6 +93,6 @@ export function needleScore(n) {
 }
 
 export function incomeMult() { return 1 + state.meltBonus; }
-export function strawValue() { return up('hayPrice') * incomeMult(); }
+export function strawValue() { return up('hayPrice') * incomeMult() * (runtime.golden ? 2 : 1); }
 export function meltBonusOf(n) { return RARITIES[n.r].melt * (0.5 + n.q / 100); }
 export function meltValueOf(n) { return Math.round(RARITIES[n.r].value * (0.5 + n.q / 100)); }

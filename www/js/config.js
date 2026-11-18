@@ -73,3 +73,66 @@ export function upgradeCost(key, lvl) {
 }
 
 export const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+
+
+// ---------- Находки в стоге (мгновенная награда) ----------
+// money — множитель от уровня стога; extra — особый эффект
+export const FINDS = [
+  { id: 'coin',      name: 'Монетка',     icon: '🪙', weight: 52, money: [25, 70] },
+  { id: 'egg',       name: 'Яйцо',        icon: '🥚', weight: 18, money: [40, 90],   extra: 'chicken' },
+  { id: 'horseshoe', name: 'Подкова',     icon: '🧲', weight: 15, money: [80, 160],  extra: 'luck' },
+  { id: 'key',       name: 'Старый ключ', icon: '🗝️', weight: 11, money: [250, 450] },
+  { id: 'ring',      name: 'Перстень',    icon: '💍', weight: 4,  money: [900, 1500], extra: 'ash' },
+];
+export const findsForLevel = lvl => Math.min(60, 22 + lvl * 3);
+
+// ---------- Особые стоги (со 2-го стога) ----------
+export const STACK_MODS = [
+  { id: 'plain',   name: '',            desc: 'Обычный стог' },
+  { id: 'golden',  name: 'Золотой',     desc: 'Находок в 2.5 раза больше', finds: 2.5 },
+  { id: 'prickly', name: 'Колючий',     desc: 'Игл в 1.5 раза больше', needles: 1.5 },
+  { id: 'lucky',   name: 'Счастливый',  desc: 'Иглы реже бывают ржавыми (+удача)', luck: 6 },
+  { id: 'festive', name: 'Праздничный', desc: '«Золотой час» случается в 2 раза чаще', golden: 2 },
+];
+
+// ---------- Престиж: пепел сожжённых стогов → постоянные бонусы ----------
+export const PERKS = {
+  goldHands: { name: 'Золотые руки',    icon: '✨', max: 10, cost: l => 3 + l * 2, desc: '+10% к цене соломы за уровень' },
+  instinct:  { name: 'Чутьё на иглы',   icon: '🍀', max: 10, cost: l => 4 + l * 2, desc: '+2 к удаче за уровень (редкие иглы чаще)' },
+  bigBasket: { name: 'Бездонная корзина', icon: '🧺', max: 10, cost: l => 2 + l * 2, desc: '+20% к вместимости корзины' },
+  turbo:     { name: 'Турбо-сеноеды',   icon: '🚜', max: 10, cost: l => 4 + l * 3, desc: '+10% к скорости и аппетиту сеноедов' },
+  treasure:  { name: 'Кладоискатель',   icon: '💰', max: 10, cost: l => 3 + l * 2, desc: '+25% к наградам за находки' },
+};
+export const ashForStack = lvl => 2 + Math.floor(lvl * 1.5);
+
+// ---------- Задания дня ----------
+export const QUEST_TYPES = [
+  { type: 'straws', base: 120, step: 40, text: n => `Собери руками ${n} соломинок` },
+  { type: 'sell',   base: 250, step: 80, text: n => `Продай ${n} соломинок` },
+  { type: 'needle', base: 1,   step: 0.3, text: n => `Найди ${n} ${n === 1 ? 'иглу' : 'иглы'}` },
+  { type: 'find',   base: 3,   step: 0.5, text: n => `Найди ${n} находки в стоге` },
+  { type: 'melt',   base: 1,   step: 0.3, text: n => `Переплавь ${n} ${n === 1 ? 'иглу' : 'иглы'} в котле` },
+  { type: 'build',  base: 3,   step: 0.5, text: n => `Построй ${n} конвейера` },
+  { type: 'crow',   base: 1,   step: 0,   text: () => 'Прогони ворону-воришку' },
+  { type: 'golden', base: 60,  step: 20,  text: n => `Продай ${n} соломинок в «Золотой час»` },
+  { type: 'chicken',base: 2,   step: 0,   text: n => `Покорми курицу ${n} раза (нажми на неё)` },
+];
+
+// ---------- Достижения ----------
+export const ACHIEVEMENTS = [
+  { id: 'needle1',  name: 'Первая игла',        icon: '🪡', ash: 1, check: s => s.stats.needles >= 1 },
+  { id: 'needle25', name: 'Игольница',          icon: '📌', ash: 3, check: s => s.stats.needles >= 25 },
+  { id: 'gold',     name: 'Золотая находка',    icon: '🥇', ash: 2, check: s => (s.album[3]?.count || 0) > 0 },
+  { id: 'diamond',  name: 'Алмаз в сене',       icon: '💎', ash: 3, check: s => (s.album[4]?.count || 0) > 0 },
+  { id: 'cosmic',   name: 'Космос!',            icon: '🌌', ash: 6, check: s => (s.album[5]?.count || 0) > 0 },
+  { id: 'all',      name: 'Полный альбом',      icon: '📖', ash: 8, check: s => [0, 1, 2, 3, 4, 5].every(r => (s.album[r]?.count || 0) > 0) },
+  { id: 'q100',     name: 'Безупречная',        icon: '💯', ash: 3, check: s => Object.values(s.album).some(a => a.best >= 100) },
+  { id: 'straw10k', name: 'Соломенный магнат',  icon: '🌾', ash: 2, check: s => s.stats.straws >= 10000 },
+  { id: 'straw100k',name: 'Король соломы',      icon: '👑', ash: 5, check: s => s.stats.straws >= 100000 },
+  { id: 'burn1',    name: 'Первый костёр',      icon: '🔥', ash: 2, check: s => s.stats.stacks >= 1 },
+  { id: 'burn5',    name: 'Поджигатель',        icon: '🧯', ash: 5, check: s => s.stats.stacks >= 5 },
+  { id: 'finds25',  name: 'Кладоискатель',      icon: '🗝️', ash: 2, check: s => (s.stats.finds || 0) >= 25 },
+  { id: 'crows5',   name: 'Гроза ворон',        icon: '🐦', ash: 2, check: s => (s.stats.crows || 0) >= 5 },
+  { id: 'streak7',  name: 'Неделя на ферме',    icon: '📅', ash: 4, check: s => (s.streak?.count || 0) >= 7 },
+  { id: 'quests10', name: 'Исполнительный',     icon: '📋', ash: 3, check: s => (s.stats.quests || 0) >= 10 },
+];

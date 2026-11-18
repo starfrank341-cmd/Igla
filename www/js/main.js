@@ -1,7 +1,12 @@
 // Точка входа: игровой цикл, взаимодействия, стройка, экономика.
 import * as THREE from '../vendor/three.module.min.js';
-import { RARITIES, TOOLS, BUILDINGS, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, PLAYER, DIRS, STACK, needlesForLevel } from './config.js';
-import { state, loadState, saveState, resetState, up, needleScore, strawValue, meltBonusOf, meltValueOf } from './state.js';
+import { RARITIES, TOOLS, BUILDINGS, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, PLAYER, DIRS, STACK, needlesForLevel, findsForLevel, STACK_MODS, PERKS, ashForStack } from './config.js';
+import { state, loadState, saveState, resetState, up, needleScore, strawValue, meltBonusOf, meltValueOf, runtime, perk, luckTotal } from './state.js';
+import { Finds } from './finds.js';
+import { Quests } from './quests.js';
+import { Events } from './events.js';
+import { Weather } from './weather.js';
+import { Animals } from './animals.js';
 import { createWorld, QUALITY } from './world.js';
 import { ViewModel } from './viewmodel.js';
 import { Haystack } from './haystack.js';
@@ -44,6 +49,13 @@ const stack = new Haystack(scene, (QUALITY[state.settings.quality] || QUALITY.hi
 const needles = new Needles(scene, stack);
 const buildings = new Buildings(scene, stack);
 const player = new Player(scene);
+const finds = new Finds(scene, stack);
+const quests = new Quests();
+const events = new Events(scene);
+const weather = new Weather(scene);
+const animals = new Animals(scene, stack);
+const stackMod = () => STACK_MODS.find(m => m.id === state.stackMod) || STACK_MODS[0];
+const luckNow = () => luckTotal(stackMod().luck || 0);
 // точка "в руке" (куда летят соломинки и иглы) — прикреплена к камере
 const handPoint = new THREE.Object3D();
 handPoint.position.set(0.18, -0.3, -0.7);
@@ -66,7 +78,34 @@ const meltQueue = [];
 let meltT = 0;
 
 const game = {
-  stack, needles, buildings, player, camera,
+  stack, needles, buildings, player, camera, quests, events, weather, finds,
+  stackMod,
+  claimQuest(i) {
+    const q = quests.claim(i);
+    if (!q) return;
+    sfx.claim();
+    ui.toast(`🎁 Награда: +$${fmt(q.reward)}${q.ash ? ` и +${q.ash} пепла 🔥` : ''}`, 'good');
+    quests.checkAchievements();
+    this.save();
+  },
+  buyPerk(k) {
+    const p = PERKS[k], l = perk(k);
+    if (l >= p.max || state.ash < p.cost(l)) { sfx.error(); return; }
+    state.ash -= p.cost(l);
+    state.perks[k] = l + 1;
+    sfx.buy();
+    this.save();
+  },
+  buyOffer(i) {
+    const o = events.offers && events.offers[i];
+    if (!o || events.bought || !events.merchantHere) return;
+    if (state.money < o.price) { sfx.error(); ui.toast('Не хватает денег', 'warn'); return; }
+    state.money -= o.price;
+    events.bought = true;
+    o.apply();
+    sfx.buy();
+    this.save();
+  },
   cooldowns: {},
   build: null, // {type, x, z, dir}
   pixelRatio: 1,
@@ -153,6 +192,7 @@ const game = {
     state.money -= price;
     buildings.place(b.type, b.x, b.z, b.dir);
     sfx.build();
+    if (b.type === 'conveyor') quests.track('build');
     if (b.type !== 'conveyor') { ui.toast(`Построено: ${BUILDINGS[b.type].icon} ${BUILDINGS[b.type].name}`, 'good'); this.buildCancel(); }
     this.save();
   },
@@ -180,7 +220,14 @@ const game = {
   newStack() {
     stack.generate((Math.random() * 1e9) | 0);
     needles.clear();
-    state.stackNeedles = needles.spawnForStack(needlesForLevel(state.stackLevel), state.upgrades.luck, state.stackLevel);
+    finds.clear();
+    // со 2-го стога — случайный «особый» стог
+    state.stackMod = state.stackLevel >= 2 && Math.random() < 0.7 ? STACK_MODS[1 + (Math.random() * (STACK_MODS.length - 1) | 0)].id : 'plain';
+    const mod = stackMod();
+    state.stackNeedles = needles.spawnForStack(Math.round(needlesForLevel(state.stackLevel) * (mod.needles || 1)), luckNow(), state.stackLevel);
+    state.findsLeft = Math.round(findsForLevel(state.stackLevel) * (mod.finds || 1));
+    finds.spawn(state.findsLeft, used => needles.pickHiddenChunk(used));
+    if (mod.name) setTimeout(() => ui.toast(`🌾 Стог №${state.stackLevel}: <b>${mod.name}</b> — ${mod.desc}`, 'good'), 1800);
     state.meltedThisStack = 0;
     for (const d of buildings.docks) { d.vehicle.col = null; d.vehicle.mode = 'idle'; d.vehicle.needle = null; }
     if (Math.hypot(player.pos.x, player.pos.z) < STACK.radius + 1) player.pos.set(STACK.radius + 3, 0, 3);
@@ -219,7 +266,13 @@ const game = {
       case 'cd': this.cooldowns = {}; break;
       case 'time': state.dayTime = +arg; world.setTime(state.dayTime); break;
       case 'daySpeed': state.admin.daySpeed = +arg; break;
-      case 'give': addNeedle({ r: +arg, q: rollQuality(state.upgrades.luck) }); break;
+      case 'give': addNeedle({ r: +arg, q: rollQuality(luckNow()) }); break;
+      case 'ash': state.ash += 10; break;
+      case 'golden': events.goldenT = 0; break;
+      case 'merchant': events.merchantT = 0; break;
+      case 'rain': weather.timer = 0; break;
+      case 'crow': animals.crowAI.t = 0; if (state.basket < 6) state.basket = Math.min(up('basket'), 10); break;
+      case 'newday': state.quests = null; state.streak = null; { const r = quests.checkDay(); if (r) ui.toast(`📅 Новый день (тест): серия ${r.streak}, +$${fmt(r.bonus)}`, 'good'); } break;
       case 'hide': case 'hideAim': {
         // спрятать иглу внутри стога: случайно или в пучок под прицелом (глубже на 2 слоя)
         let id = -1;
@@ -231,7 +284,7 @@ const game = {
             id = c.cells[Math.max(0, l - 2)];
           }
         } else id = needles.pickHiddenChunk();
-        const n = needles.hide(+arg, rollQuality(state.upgrades.luck), id);
+        const n = needles.hide(+arg, rollQuality(luckNow()), id);
         if (n) { state.stackNeedles++; ui.toast(`🪡 ${RARITIES[n.r].name} игла спрятана в стог`, 'info'); }
         else ui.toast('Не получилось: наведи прицел на стог', 'warn');
         break;
@@ -253,6 +306,7 @@ const game = {
     state.player = { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2) };
     state.look = { y: +controls.yaw.toFixed(3), p: +controls.pitch.toFixed(3) };
     state.stack = { seed: stack.seed, data: stack.snapshot(), needles: needles.snapshot() };
+    state.findsLeft = finds.hiddenCount();
     saveState();
   },
 };
@@ -261,7 +315,15 @@ const ui = new UI(game);
 
 // ---------- иглы ----------
 function addNeedle(n) {
+  // «Мешок удачи» от торговца: ближайшая найденная игла — не хуже золотой
+  if (runtime.luckyNext && n.r < 3) { n = { r: 3 + (Math.random() < 0.25 ? 1 : 0), q: Math.max(n.q, 60) }; runtime.luckyNext = false; }
   const rec = { id: state.nextNeedleId++, r: n.r, q: n.q, s: state.stackLevel };
+  const al = state.album[n.r] || (state.album[n.r] = { count: 0, best: 0 });
+  const newInAlbum = al.count === 0;
+  al.count++; al.best = Math.max(al.best, n.q);
+  if (newInAlbum) setTimeout(() => ui.toast(`📖 Новая страница альбома: <b style="color:${RARITIES[n.r].color}">${RARITIES[n.r].name} игла</b>`, 'good'), 900);
+  quests.track('needle');
+  setTimeout(() => quests.checkAchievements(), 1200);
   const prevBest = state.carried.reduce((b, x) => (!b || needleScore(x) > needleScore(b) ? x : b), null);
   state.carried.push(rec);
   state.stats.needles++;
@@ -281,6 +343,7 @@ function addNeedle(n) {
 
 function meltNeedle(n) {
   const v = meltValueOf(n), b = meltBonusOf(n);
+  quests.track('melt');
   state.money += v;
   state.meltBonus += b;
   state.stats.melted++;
@@ -318,6 +381,8 @@ buildings.onSell = (hay, b) => sell(hay, tmpV.set(b.cx, 2.4, b.cz));
 
 function sell(hay, worldPos) {
   const money = hay * strawValue();
+  quests.track('sell', hay);
+  if (runtime.golden) quests.track('golden', hay);
   state.money += money;
   state.stats.earned += money;
   state.stats.straws += hay;
@@ -332,12 +397,57 @@ function sell(hay, worldPos) {
 
 stack.onBurnedOut = () => {
   const reward = 2000 * state.stackLevel;
+  const ash = ashForStack(state.stackLevel);
   state.money += reward;
+  state.ash += ash;
   state.stats.stacks++;
-  ui.toast(`🔥 Стог №${state.stackLevel} сгорел! Награда $${fmt(reward)}. Появился новый стог — игл в нём больше!`, 'good');
+  ui.toast(`🔥 Стог №${state.stackLevel} сгорел! Награда $${fmt(reward)} и <b>${ash} пепла</b> — трать в Магазине → «Пепел»`, 'good');
+  setTimeout(() => quests.checkAchievements(), 2000);
   state.stackLevel++;
   sfx.lighter();
   setTimeout(() => game.newStack(), 1500);
+};
+
+// ---------- находки, животные, события ----------
+finds.onCollect = f => {
+  const k = f.kind;
+  const money = Math.round((k.money[0] + Math.random() * (k.money[1] - k.money[0])) * Math.max(1, state.stackLevel * 0.6) * (1 + 0.25 * perk('treasure')));
+  state.money += money;
+  state.stats.finds = (state.stats.finds || 0) + 1;
+  let extra = '';
+  if (k.extra === 'chicken' && (state.chickens || 4) < 12) { state.chickens = (state.chickens || 4) + 1; animals.setChickenCount(state.chickens); extra = ' — из него вылупился цыплёнок! 🐣'; }
+  if (k.extra === 'luck') { runtime.luckBuff = 180; extra = ' — на 3 минуты удача выше 🍀'; }
+  if (k.extra === 'ash') { state.ash += 2; extra = ' и +2 пепла 🔥'; }
+  ui.toast(`${k.icon} <b>${k.name}</b>: +$${fmt(money)}${extra}`, 'good');
+  sfx.find();
+  quests.track('find');
+  quests.checkAchievements();
+};
+quests.onToast = (t, k) => { ui.toast(t, k); sfx.claim(); };
+events.onToast = (t, k) => { ui.toast(t, k); if (t.includes('Золотой час»!')) sfx.golden(); };
+weather.onToast = (t, k) => ui.toast(t, k);
+weather.onRainSound = k => sfx.rain(k);
+animals.onCluck = d => sfx.cluck(d);
+animals.onCrowArrive = () => { sfx.caw(); ui.toast('🐦 <b>Ворона летит за соломой!</b> Нажми на неё, чтобы прогнать', 'warn'); };
+animals.onCrowSteal = () => {
+  const n = Math.min(state.basket, 3 + (Math.random() * 6 | 0));
+  state.basket -= n;
+  if (n) { sfx.caw(); ui.toast(`🐦 Ворона утащила ${n} соломинок!`, 'warn'); }
+  return n;
+};
+// предложения торговца
+events.makeOffers = () => {
+  const lvl = state.stackLevel;
+  const offers = [];
+  offers.push({ icon: '🍀', title: 'Мешок удачи', desc: 'Следующая найденная игла будет не хуже золотой', price: 1500 * lvl, apply: () => { runtime.luckyNext = true; ui.toast('🍀 Следующая игла будет золотой или лучше!', 'good'); } });
+  const ups = Object.entries(UPGRADES).filter(([k, u]) => state.upgrades[k] < u.max && (!u.req || game.hasReq(u.req)));
+  if (ups.length) {
+    const [k, u] = ups[(Math.random() * ups.length) | 0];
+    const price = Math.round(upgradeCost(k, state.upgrades[k]) * 0.5);
+    offers.push({ icon: u.icon, title: `${u.name} +1`, desc: 'Улучшение за полцены', price, apply: () => { state.upgrades[k]++; ui.toast(`${u.icon} ${u.name}: уровень ${state.upgrades[k]}`, 'good'); } });
+  }
+  offers.push({ icon: '🔥', title: '3 пепла', desc: 'Для постоянных бонусов престижа', price: 4000 * lvl, apply: () => { state.ash += 3; } });
+  return offers;
 };
 
 // ---------- нажатия ----------
@@ -360,6 +470,42 @@ controls.onTap = () => {
   sfx.unlock();
   const ray = aimRay();
   if (game.build) return tapBuild(ray);
+
+  // животные и торговец
+  const ah = animals.hit(ray);
+  const mt = events.hit(ray);
+  if (mt !== null && (!ah || mt < ah.t)) {
+    if (mt > 7) return tooFar(mt);
+    ui.open('merchant');
+    return;
+  }
+  if (ah && ah.t < 12) {
+    if (ah.what === 'crow') {
+      animals.scareCrow();
+      state.stats.crows = (state.stats.crows || 0) + 1;
+      state.money += 50 * state.stackLevel;
+      quests.track('crow');
+      sfx.caw();
+      ui.toast(`🐦 Кыш! Ворона улетела ни с чем (+$${fmt(50 * state.stackLevel)})`, 'good');
+      quests.checkAchievements();
+      return;
+    }
+    if (ah.t > 4) return tooFar(ah.t);
+    if (ah.what === 'cat') {
+      sfx.meow();
+      if (animals.catAI.petT <= 0) { animals.catAI.petT = 60; state.money += 25 * state.stackLevel; ui.toast(`🐱 Мур-р! Кот доволен (+$${fmt(25 * state.stackLevel)})`, 'good'); }
+      else ui.toast('🐱 Мяу!', 'info');
+      animals.catAI.sit = true; animals.catAI.wait = 6;
+      return;
+    }
+    if (ah.what === 'chicken') {
+      sfx.cluck(1);
+      if (state.basket > 0) { state.basket--; quests.track('chicken'); ui.toast('🐔 Курица клюёт соломинку из корзины. Ко-ко!', 'info'); }
+      else ui.toast('🐔 Ко-ко! (покорми — нужна солома в корзине)', 'info');
+      ah.c.wait = 2; ah.c.peck = 0;
+      return;
+    }
+  }
 
   const n = needles.pickScreen(innerWidth / 2, innerHeight / 2, camera, innerWidth, innerHeight, 70);
   if (n) {
@@ -521,6 +667,7 @@ function takeStraws(ids, point, perChunk) {
   }
   if (total) {
     state.basket += total;
+    quests.track('straws', total);
     player.grab();
     vm.grab();
     sfx.pick();
@@ -714,6 +861,13 @@ if (hadSave && state.stack && state.stack.data && state.buildings) {
 } else {
   setupNewGame();
 }
+// находки в текущем стоге (их положение не сохраняется — раскладываем заново)
+if (hadSave) finds.spawn(state.findsLeft || 0, used => needles.pickHiddenChunk(used));
+animals.setChickenCount(state.chickens || 4);
+{
+  const r = quests.checkDay();
+  if (r) setTimeout(() => ui.toast(`📅 <b>День ${r.streak} подряд!</b> Бонус за вход: +$${fmt(r.bonus)}<br><small>Загляни в «Задания» — там 3 задания на сегодня</small>`, 'good'), hadSave ? 600 : 7500);
+}
 eyeY = player.pos.y + PLAYER.eye;
 game.applyQuality();
 if (!hadSave) {
@@ -755,7 +909,14 @@ function frame() {
   world.setTime(state.dayTime);
   buildings.night = world.night;
   vm.setDaylight(1 - world.night);
+  weather.update(dt, camera.position, world.lightDir || tmpV.set(0.5, 0.7, 0.3), world.night);
+  world.overcast = weather.k;
   world.update(time, player.pos);
+  events.update(dt, time, stackMod().golden || 1);
+  finds.update(dt, time, player.pos, player.hand);
+  animals.update(dt, time, player.pos, state.basket, world.night);
+  runtime.luckBuff = Math.max(0, runtime.luckBuff - dt);
+  if (((time * 4) | 0) % 40 === 0) quests.checkDay(); // смена даты, если играют за полночь
   vm.setTool(state.tool);
   vm.update(rawDt * (sprinting ? 1.6 : 1), time, player.moving, fill, state.tool === 'detector' ? detS : 0);
 
