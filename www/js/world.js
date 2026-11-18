@@ -1,10 +1,11 @@
 // Сцена, рендерер, освещение и окружение: небо с облаками, трава с ветром, деревья, холмы, тени.
 import * as THREE from '../vendor/three.module.min.js';
+import { addEnvironment } from './environment.js';
 
-// Качество графики: high — чёткие тени + сглаживание, medium — тени попроще, low — без теней
+// Качество графики (теневых карт нет ради производительности — вместо них мягкие пятна под объектами)
 export const QUALITY = {
-  high:   { name: 'Высокая', shadows: true,  shadowMap: 2048, aa: true,  maxDpr: 2,   grass: 9000, tufts: 1500, blades: 10 },
-  medium: { name: 'Средняя', shadows: true,  shadowMap: 1024, aa: true,  maxDpr: 1.5, grass: 5000, tufts: 900, blades: 6 },
+  high:   { name: 'Высокая', shadows: false, shadowMap: 2048, aa: true,  maxDpr: 2,   grass: 9000, tufts: 1500, blades: 10 },
+  medium: { name: 'Средняя', shadows: false, shadowMap: 1024, aa: true,  maxDpr: 1.5, grass: 5000, tufts: 900, blades: 6 },
   low:    { name: 'Низкая',  shadows: false, shadowMap: 512,  aa: false, maxDpr: 1,   grass: 2000, tufts: 0,    blades: 4 },
 };
 
@@ -22,8 +23,7 @@ export function createWorld(canvas, qualityKey = 'high') {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.enabled = false; // тени отключены ради производительности
   renderer.setClearColor(0xa9d8f5);
 
   const scene = new THREE.Scene();
@@ -38,7 +38,7 @@ export function createWorld(canvas, qualityKey = 'high') {
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff0d0, 3.0);
   sun.position.set(30, 45, 20);
-  sun.castShadow = true;
+  sun.castShadow = false;
   sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap);
   const sc = sun.shadow.camera;
   sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 1; sc.far = 160;
@@ -71,6 +71,7 @@ export function createWorld(canvas, qualityKey = 'high') {
   scene.add(pad);
 
   const grass = addGrass(scene, Q.grass);
+  const env = addEnvironment(scene);
   addTrees(scene);
   addHills(scene);
   addFence(scene);
@@ -78,10 +79,7 @@ export function createWorld(canvas, qualityKey = 'high') {
 
   const world = {
     renderer, scene, camera, sun, quality: qualityKey,
-    setShadows(on) {
-      sun.castShadow = on;
-      renderer.shadowMap.needsUpdate = true;
-    },
+    setShadows() { /* теневые карты отключены */ },
     night: 0,   // 0 — день, 1 — ночь (для фонарей и фар)
     clock: 0.3, // время суток 0..1 (0 — полночь, 0.5 — полдень)
 
@@ -131,6 +129,9 @@ export function createWorld(canvas, qualityKey = 'high') {
     },
 
     update(time, focus) {
+      const dt = Math.min(0.1, Math.max(0, time - (this._lastT ?? time)));
+      this._lastT = time;
+      env.update(time, this.night, dt);
       // тень (от солнца или луны) следует за игроком
       sun.position.copy(focus).addScaledVector(this.lightDir || _ld.set(0.5, 0.75, 0.33), 70);
       sun.target.position.copy(focus);

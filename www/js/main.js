@@ -671,10 +671,6 @@ function adaptQuality(dt) {
     const fps = perfFrames / perfAcc;
     if (fps < 40 && game.pixelRatio > 0.7) { game.pixelRatio = Math.max(0.7, game.pixelRatio - 0.2); resize(); }
     else if (fps > 57 && game.pixelRatio < game.maxPixelRatio) { game.pixelRatio = Math.min(game.maxPixelRatio, game.pixelRatio + 0.1); resize(); }
-    // если даже на минимальном разрешении тормозит — выключаем тени
-    if (fps < 30 && game.pixelRatio <= 0.75 && world.sun.castShadow) {
-      if (++lowFps >= 3) { world.setShadows(false); ui.toast('⚙️ Тени отключены для плавности (Магазин → Графика)', 'info'); }
-    } else lowFps = 0;
     perfAcc = 0; perfFrames = 0;
     if (state.admin.fps) document.getElementById('fps').textContent = `${fps.toFixed(0)} FPS · x${game.pixelRatio.toFixed(2)} · пучков ${stack.visCount}`;
   }

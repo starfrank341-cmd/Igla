@@ -242,7 +242,7 @@ export class UI {
       <label><input type="checkbox" data-set="vibro" ${state.settings.vibro ? 'checked' : ''}> Вибрация</label>
       <label>Графика: <select data-set="quality">${Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${state.settings.quality === k ? 'selected' : ''}>${q.name}</option>`).join('')}</select></label>
     </div>
-    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — тени и сглаживание. Если игра тормозит, выбери «Среднюю» или «Низкую». Сглаживание меняется после перезапуска.</p>`;
+    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — больше травы и деталей сена, сглаживание. Если игра тормозит, выбери «Среднюю» или «Низкую». Сглаживание меняется после перезапуска.</p>`;
     return h;
   }
 

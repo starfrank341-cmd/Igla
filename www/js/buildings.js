@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { BUILDINGS, DIRS, STACK, BUNDLE, MACHINE_NAME } from './config.js';
 import { textTexture } from './world.js';
 import { strawTexture, hayClumpGeometry, hayClumpMaterial } from './haystack.js';
+import { makeBlob } from './environment.js';
 
 const MAX_CONV = 1500;
 const MAX_ITEMS = 1200;
@@ -324,7 +325,9 @@ export class Buildings {
       b.group = this['make_' + type](b);
       b.group.position.set(cx, 0, cz);
       b.group.rotation.y = -dir * Math.PI / 2;
-      b.group.traverse(o => { if (o.isMesh && !o.material.transparent) o.castShadow = o.receiveShadow = true; });
+      // мягкое пятно тени под постройкой
+      const blobSize = { seller: 2.9, harvester: 1.7, cauldron: 2.0, scanner: 1.3 }[type] || 1.4;
+      b.group.add(makeBlob(blobSize));
       this.scene.add(b.group);
       if (type === 'harvester') {
         b.store = extra.s || 0;
@@ -771,7 +774,7 @@ export class Buildings {
     };
     for (const z of [0.44, -0.44]) { wheel(-0.42, z, 0.3, 0.2); wheel(0.38, z, 0.2, 0.16); }
     g.add(rotor);
-    g.traverse(o => { if (o.isMesh && !o.material.transparent) o.castShadow = true; });
+    g.add(makeBlob(1.9, 1.3)); // пятно тени под машиной
     const ps = this.parkSpot(dock);
     g.position.set(ps.x, 0, ps.z);
     this.scene.add(g);
