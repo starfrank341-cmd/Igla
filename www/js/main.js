@@ -78,7 +78,7 @@ const meltQueue = [];
 let meltT = 0;
 
 const game = {
-  stack, needles, buildings, player, camera, quests, events, weather, finds,
+  stack, needles, buildings, player, camera, quests, events, weather, finds, animals,
   stackMod,
   claimQuest(i) {
     const q = quests.claim(i);
@@ -912,7 +912,7 @@ function frame() {
   weather.update(dt, camera.position, world.lightDir || tmpV.set(0.5, 0.7, 0.3), world.night);
   world.overcast = weather.k;
   world.update(time, player.pos);
-  events.update(dt, time, stackMod().golden || 1);
+  events.update(dt, time, stackMod().golden || 1, world.night);
   finds.update(dt, time, player.pos, player.hand);
   animals.update(dt, time, player.pos, state.basket, world.night);
   runtime.luckBuff = Math.max(0, runtime.luckBuff - dt);

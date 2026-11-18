@@ -2,6 +2,7 @@
 // Рисуются отдельной сценой поверх основной (после очистки глубины), поэтому не "проваливаются" в сено.
 import * as THREE from '../vendor/three.module.min.js';
 import { hayClumpGeometry, hayClumpMaterial } from './haystack.js';
+import { makeHands } from './hands.js';
 
 const M = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
 
@@ -20,29 +21,18 @@ export class ViewModel {
     this.root = new THREE.Group();
     this.scene.add(this.root);
 
-    const skin = M(0xf1c19a), sleeve = M(0xd94b3a);
-    // правая рука
-    this.arm = new THREE.Group();
-    const fore = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.3), sleeve); fore.position.z = 0.13;
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.055, 0.09), skin); hand.position.z = -0.08;
-    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.06), skin); thumb.position.set(-0.05, 0.02, -0.07);
-    this.arm.add(fore, hand, thumb);
+    // детальные руки: рукав в клетку, кисть с пальцами, часы, плетёная корзина
+    const hands = makeHands();
+    this.arm = hands.right;
     this.arm.position.set(0.27, -0.24, -0.6);
     this.arm.rotation.set(0.15, 0.25, 0);
     this.root.add(this.arm);
-    this.grip = new THREE.Group();
-    this.grip.position.z = -0.09;
-    this.arm.add(this.grip);
+    this.grip = hands.grip;
 
-    // левая рука с корзиной
-    this.left = new THREE.Group();
-    const lfore = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.3), sleeve); lfore.position.z = 0.13;
-    this.left.add(lfore);
-    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.055, 0.085, 10, 1, true), M(0x8a5a2b, { side: THREE.DoubleSide }));
-    basket.position.set(0, 0.0, -0.1);
-    this.hay = new THREE.Mesh(hayClumpGeometry(0.07, 34), hayClumpMaterial());
-    this.hay.position.set(0, 0.04, -0.1);
-    this.left.add(basket, this.hay);
+    this.left = hands.left;
+    this.hay = new THREE.Mesh(hayClumpGeometry(0.068, 34), hayClumpMaterial());
+    this.hay.position.set(0, -0.02, -0.11);
+    this.left.add(this.hay);
     this.left.position.set(-0.3, -0.27, -0.62);
     this.left.rotation.set(0.25, -0.2, 0);
     this.root.add(this.left);
@@ -109,12 +99,12 @@ export class ViewModel {
     this.camera.aspect = aspect;
     this.camera.fov = aspect < 1 ? 90 : 70; // на узком экране руки меньше
     this.camera.updateProjectionMatrix();
-    this.ay = aspect < 1 ? -0.4 : -0.26;
-    this.left.position.y = aspect < 1 ? -0.42 : -0.29;
+    this.ay = aspect < 1 ? -0.4 : -0.215;
+    this.left.position.y = aspect < 1 ? -0.42 : -0.235;
     // в портретной ориентации экран узкий — придвигаем руки к центру
     const hw = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * aspect * 0.6;
-    this.ax = Math.min(0.27, hw * 0.72);
-    this.lx = -Math.min(0.3, hw * 0.8);
+    this.ax = Math.min(0.37, hw * 0.72);
+    this.lx = -Math.min(0.39, hw * 0.8);
     this.left.position.x = this.lx;
   }
 
