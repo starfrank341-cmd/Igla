@@ -40,14 +40,15 @@ if (M === 'merchant') {
   if (M === 'seller') { P('seller', 0, 0); P('conveyor', -1, 0, 0); P('conveyor', -2, 0, 0); P('conveyor', 0, 2, 3); P('conveyor', 0, 3, 3); P('conveyor', 2, 1, 2); P('conveyor', 3, 1, 2);
     for (const c of B.conveyors) B.dropOn(c, 30); }
   if (M === 'harvester') { P('harvester', 0, 0, 0); P('conveyor', 1, 0, 0); P('conveyor', 2, 0, 1); P('conveyor', 2, 1, 1); for (const d of B.docks) d.vehicle.hay = 40; }
-  if (M === 'vehicle') { P('harvester', 0, 0, 0); for (const d of B.docks) { d.vehicle.hay = 40; d.vehicle.group.position.set(0, 0, 0); } }
+  if (M === 'vehicle') P('harvester', -8, 0, 0);
   if (M === 'cauldron') { P('cauldron', 0, 0); B.cauldronInfo = { melted: 5, total: 10 }; }
   if (M === 'scanner') P('scanner', 0, 0);
   if (M === 'conveyor') { P('conveyor', 0, 0, 0); P('conveyor', 1, 0, 0); P('conveyor', 2, 0, 1); P('conveyor', 2, 1, 1); P('conveyor', 2, 2, 2); P('conveyor', 1, 2, 2); P('conveyor', 0, 2, 3); P('conveyor', 0, 1, 3);
     P('conveyor', 4, 1, 2); P('conveyor', 3, 1, 2); for (const c of B.conveyors) B.dropOn(c, 20); }
   if (M === 'animals') { const a = new Animals(scene, fakeStack); a.setChickenCount(1); a.chickens[0].m.position.set(-0.6, 0, 0); a.cat.position.set(0.6, 0, 0); a.crow.visible = true; a.crow.position.set(0, 0.6, 0.8); updater = (t) => {}; }
   const t0 = performance.now();
-  updater = (t) => { try { B.update(0.016, t); } catch (e) {} };
+  updater = (t) => { try { B.update(0.016, t); } catch (e) {}
+    if (M === 'vehicle') for (const d of B.docks) { d.vehicle.hay = 40; d.vehicle.group.position.set(0, 0, 0); d.vehicle.group.rotation.set(0, 0, 0); } };
 }
 
 const yaw = +(q.get('yaw') ?? 0.7), pitch = +(q.get('pitch') ?? 0.35), dist = +(q.get('dist') ?? 6);

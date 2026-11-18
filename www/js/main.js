@@ -193,6 +193,11 @@ const game = {
     if (state.money < price) { sfx.error(); ui.toast('Не хватает денег', 'warn'); return; }
     if (!buildings.canPlace(b.type, b.x, b.z)) { sfx.error(); ui.toast('Сюда нельзя: занято или слишком близко к стогу', 'warn'); return; }
     state.money -= price;
+    // поворот линии: тупиковый конец соседней ленты разворачиваем к новой клетке
+    if (b.type === 'conveyor' && b.turnFrom && buildings.list.includes(b.turnFrom)) {
+      const t = deadEndNeighbour(b.x, b.z);
+      if (t && t.c === b.turnFrom) t.c.dir = t.d;
+    }
     buildings.place(b.type, b.x, b.z, b.dir);
     sfx.build();
     if (b.type === 'conveyor') quests.track('build');
@@ -775,13 +780,40 @@ function aimBuild() {
       const n = buildings.at(b.x - dx, b.z - dz);
       if (n && n.type === 'conveyor' && n.dir === d) { dir = d; break; }
     }
-    for (let d = 0; d < 4 && dir < 0; d++) {
+    // рядом скупка — ведём ленту в неё (если клетка не продолжение прямой линии)
+    for (let d = 0; d < 4; d++) {
       const [dx, dz] = DIRS[d];
       const n = buildings.at(b.x + dx, b.z + dz);
-      if (n && n.type === 'seller') dir = d;
+      if (n && n.type === 'seller' && (dir < 0 || d !== (dir + 2) % 4)) { dir = d; break; }
+    }
+    // клетка сбоку от тупикового конца ленты — поворот: тот конец развернём сюда при постройке
+    b.turnFrom = null;
+    if (dir < 0 || !feedsInto(b)) {
+      const t = deadEndNeighbour(b.x, b.z);
+      if (t) { b.turnFrom = t.c; if (dir < 0) dir = t.d; }
     }
     if (dir >= 0) b.dir = dir;
   }
+}
+// есть ли лента, уже смотрящая в клетку призрака
+function feedsInto(b) {
+  for (let d = 0; d < 4; d++) {
+    const n = buildings.at(b.x - DIRS[d][0], b.z - DIRS[d][1]);
+    if (n && n.type === 'conveyor' && n.dir === d) return true;
+  }
+  return false;
+}
+// соседний конвейер, лента которого никуда не ведёт (впереди пусто), — его можно повернуть к (x, z)
+function deadEndNeighbour(x, z) {
+  for (let d = 0; d < 4; d++) {
+    const c = buildings.at(x - DIRS[d][0], z - DIRS[d][1]);
+    if (!c || c.type !== 'conveyor' || c.dir === d) continue;
+    const [fx, fz] = DIRS[c.dir];
+    if (buildings.at(c.x + fx, c.z + fz)) continue;           // лента куда-то уже ведёт
+    if (c.dir === (d + 2) % 4) continue;                      // смотрит прямо от клетки — это не поворот
+    return { c, d };
+  }
+  return null;
 }
 
 // ---------- эффекты ----------

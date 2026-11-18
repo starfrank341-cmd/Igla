@@ -898,7 +898,10 @@ export class Buildings {
     }
     const hoodG = new THREE.CylinderGeometry(0.27, 0.27, 1.04, 16, 1, true, 0, Math.PI);
     hoodG.rotateX(Math.PI / 2); hoodG.rotateZ(Math.PI / 2); // ось вдоль Z, половина — сверху
-    add(hoodG, new THREE.MeshLambertMaterial({ color: 0xf07a1a, side: THREE.DoubleSide }), RX, RY, 0); // кожух барабана
+    const hoodM = new THREE.MeshLambertMaterial({ color: 0xf07a1a, side: THREE.DoubleSide });
+    add(hoodG, hoodM, RX, RY, 0); // кожух барабана
+    const capG = new THREE.CircleGeometry(0.27, 16, 0, Math.PI);   // боковые щитки кожуха (верхняя половина круга)
+    for (const z of [0.52, -0.52]) add(capG, hoodM, RX, RY, z);
     // колёса: шина + диск + ступица; задние большие с крыльями
     const wheels = [];
     const wheel = (x, z, r, w) => {
