@@ -27,6 +27,8 @@ export class UI {
     $('btnCol').onclick = () => this.open('needles');
     $('btnAdmin').onclick = () => this.open('admin');
     $('btnJump').addEventListener('pointerdown', e => { e.preventDefault(); game.player.jump(); });
+    // спринт — переключатель (палец занят джойстиком, держать неудобно)
+    $('btnSprint').addEventListener('pointerdown', e => { e.preventDefault(); game.toggleSprint(); });
     $('panelClose').onclick = () => this.close();
     $('panelBg').onclick = () => this.close();
     $('scanAlert').onclick = () => game.goToGroundNeedle();
@@ -87,6 +89,7 @@ export class UI {
     this.setText('stackPct', (pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)) + '%');
     this.setText('multVal', `x${incomeMult().toFixed(2)}`);
     this.setText('lvl', `Стог №${state.stackLevel}`);
+    this.setText('clock', g.world.clockText());
 
     const ground = g.needles.list.filter(n => n.state === 'ground').length;
     const showScan = g.hasBuilding('scanner') && ground > 0;
@@ -105,6 +108,7 @@ export class UI {
       $('bRot').classList.toggle('hidden', !(BUILDINGS[g.build.type] && BUILDINGS[g.build.type].rotate));
       $('bOk').classList.toggle('hidden', g.build.type === 'demolish');
     }
+    $('btnSprint').classList.toggle('on', !!g.sprint);
     this.refreshTools(now);
 
     // автообновление открытой панели (цены/доступность) — по реальному времени, не игровому,
@@ -122,7 +126,7 @@ export class UI {
     if (first && first.dataset.t === text && !first.classList.contains('out')) return;
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
-    if (color) el.style.borderColor = color;
+    if (color) el.style.setProperty('--needle-c', color);
     el.innerHTML = text;
     el.dataset.t = text;
     this.toastsEl.prepend(el);
@@ -295,6 +299,15 @@ export class UI {
       </div>
       <label class="row"><input type="checkbox" data-set="adm:showNeedles" ${a.showNeedles ? 'checked' : ''}> Видеть иглы сквозь сено</label>
       <label class="row"><input type="checkbox" data-set="adm:fps" ${a.fps ? 'checked' : ''}> Показывать FPS</label>
+      <div class="row">Время суток:
+        <button class="chip" data-act="adm:time:0.27">🌅 Утро</button>
+        <button class="chip" data-act="adm:time:0.5">☀️ День</button>
+        <button class="chip" data-act="adm:time:0.74">🌇 Вечер</button>
+        <button class="chip" data-act="adm:time:0.95">🌙 Ночь</button>
+      </div>
+      <div class="row">Скорость суток:
+        ${[1, 10, 50].map(v => `<button class="chip ${(a.daySpeed || 1) == v ? 'on' : ''}" data-act="adm:daySpeed:${v}">x${v}</button>`).join('')}
+      </div>
       <label class="row">Скорость игры:
         <select data-set="adm:timeScale">${[1, 2, 3, 5].map(v => `<option value="${v}" ${a.timeScale == v ? 'selected' : ''}>x${v}</option>`).join('')}</select>
       </label>

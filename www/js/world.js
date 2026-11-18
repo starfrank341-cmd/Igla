@@ -1,12 +1,20 @@
 // Сцена, рендерер, освещение и окружение: небо с облаками, трава с ветром, деревья, холмы, тени.
 import * as THREE from '../vendor/three.module.min.js';
 
-// Качество графики: high — тени + сглаживание, medium — без теней, low — пониженное разрешение
+// Качество графики: high — чёткие тени + сглаживание, medium — тени попроще, low — без теней
 export const QUALITY = {
-  high:   { name: 'Высокая', shadows: true,  aa: true,  maxDpr: 2,   grass: 9000, tufts: 2400 },
-  medium: { name: 'Средняя', shadows: false, aa: true,  maxDpr: 1.5, grass: 5000, tufts: 1200 },
-  low:    { name: 'Низкая',  shadows: false, aa: false, maxDpr: 1,   grass: 2000, tufts: 0 },
+  high:   { name: 'Высокая', shadows: true,  shadowMap: 2048, aa: true,  maxDpr: 2,   grass: 9000, tufts: 1500, blades: 10 },
+  medium: { name: 'Средняя', shadows: true,  shadowMap: 1024, aa: true,  maxDpr: 1.5, grass: 5000, tufts: 900, blades: 6 },
+  low:    { name: 'Низкая',  shadows: false, shadowMap: 512,  aa: false, maxDpr: 1,   grass: 2000, tufts: 0,    blades: 4 },
 };
+
+// Палитры неба: ночь / закат / день
+const SKY = {
+  night: { top: new THREE.Color(0x030814), mid: new THREE.Color(0x0b1631), bot: new THREE.Color(0x172644) },
+  dusk:  { top: new THREE.Color(0x2c4f8f), mid: new THREE.Color(0xf09060), bot: new THREE.Color(0xffc890) },
+  day:   { top: new THREE.Color(0x3d86d6), mid: new THREE.Color(0x9ccbf0), bot: new THREE.Color(0xd9ecf5) },
+};
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export function createWorld(canvas, qualityKey = 'high') {
   const Q = QUALITY[qualityKey] || QUALITY.high;
@@ -25,21 +33,23 @@ export function createWorld(canvas, qualityKey = 'high') {
   scene.add(camera);
 
   // свет
-  const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x7a6840, 1.3);
+  // рассеянный свет слабее, а солнце сильнее — так тени заметнее
+  const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x7a6840, 0.95);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff0d0, 2.6);
+  const sun = new THREE.DirectionalLight(0xfff0d0, 3.0);
   sun.position.set(30, 45, 20);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap);
   const sc = sun.shadow.camera;
-  sc.left = -32; sc.right = 32; sc.top = 32; sc.bottom = -32; sc.near = 1; sc.far = 140;
+  sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 1; sc.far = 160;
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
   const sunOffset = new THREE.Vector3(30, 45, 20);
 
-  addSky(scene);
+  const skyMat = addSky(scene);
   const clouds = addClouds(scene);
+  const stars = addStars(scene);
 
   // земля с травяной текстурой
   const groundGeo = new THREE.CircleGeometry(260, 64);
@@ -72,16 +82,92 @@ export function createWorld(canvas, qualityKey = 'high') {
       sun.castShadow = on;
       renderer.shadowMap.needsUpdate = true;
     },
+    night: 0,   // 0 — день, 1 — ночь (для фонарей и фар)
+    clock: 0.3, // время суток 0..1 (0 — полночь, 0.5 — полдень)
+
+    // смена дня и ночи: солнце/луна, цвет неба, свет, туман, звёзды
+    setTime(t) {
+      this.clock = ((t % 1) + 1) % 1;
+      const ang = (this.clock - 0.25) * Math.PI * 2;     // 0.25 — восход, 0.75 — закат
+      const sunDir = _sd.set(Math.cos(ang) * 0.85, Math.sin(ang), 0.42).normalize();
+      const e = sunDir.y;
+      const day = smooth(-0.12, 0.28, e);
+      const dusk = Math.max(0, 1 - Math.abs(e - 0.04) / 0.22) * 0.85;
+      for (const k of ['top', 'mid', 'bot']) {
+        _c1.copy(SKY.night[k]).lerp(SKY.day[k], day).lerp(SKY.dusk[k], dusk);
+        skyMat.uniforms[k === 'bot' ? 'bottom' : k].value.copy(_c1);
+      }
+      skyMat.uniforms.sunDir.value.copy(sunDir);
+      skyMat.uniforms.night.value = 1 - day;
+      // свет: солнце днём, луна ночью (луна — с противоположной стороны)
+      const sunI = 3.0 * smooth(-0.18, 0.2, e);
+      const moonI = 0.75 * smooth(0.06, -0.14, e);
+      if (sunI >= moonI) {
+        _ld.copy(sunDir);
+        sun.color.set(0xffc890).lerp(_c2.set(0xfff3dc), smooth(0.02, 0.4, e));
+        sun.intensity = sunI;
+      } else {
+        _ld.copy(sunDir).negate();
+        sun.color.set(0x9fb4ff);
+        sun.intensity = moonI;
+      }
+      // рассеянный свет в сумерках гаснет медленнее, чем солнце
+      const hd = smooth(-0.3, 0.2, e);
+      hemi.color.set(0x3a4c78).lerp(_c2.set(0xcfe8ff), hd).lerp(_c2.set(0xffc8a0), dusk * 0.35);
+      hemi.groundColor.set(0x14120c).lerp(_c2.set(0x7a6840), hd);
+      hemi.intensity = 0.58 + 0.37 * hd;
+      // источник теней не опускается ниже ~20° — иначе тень стога накрывает всё поле
+      if (_ld.y < 0.36) { _ld.y = 0.36; _ld.normalize(); }
+      const fogC = skyMat.uniforms.bottom.value;
+      scene.fog.color.copy(fogC);
+      renderer.setClearColor(fogC);
+      renderer.toneMappingExposure = 0.95 + 0.1 * day;
+      stars.material.opacity = 1 - smooth(-0.2, 0.02, e);
+      stars.visible = stars.material.opacity > 0.01;
+      clouds.userData.mat.color.set(0x2a3550).lerp(_c2.set(0xffffff), day).lerp(_c2.set(0xffb38a), dusk * 0.5);
+      clouds.userData.mat.emissive.set(0x080c16).lerp(_c2.set(0x9aa8b8), day);
+      this.night = 1 - day;
+      this.lightDir = _ld;
+    },
+
     update(time, focus) {
-      // тень следует за игроком
-      sun.position.copy(focus).add(sunOffset);
+      // тень (от солнца или луны) следует за игроком
+      sun.position.copy(focus).addScaledVector(this.lightDir || _ld.set(0.5, 0.75, 0.33), 70);
       sun.target.position.copy(focus);
       grass.material.userData.uTime && (grass.material.userData.uTime.value = time);
       clouds.rotation.y = time * 0.004;
+      stars.position.copy(focus).setY(0);
+    },
+
+    clockText() {
+      const m = Math.floor(this.clock * 24 * 60);
+      const hh = String(Math.floor(m / 60)).padStart(2, '0'), mm = String(m % 60).padStart(2, '0');
+      return `${this.night > 0.5 ? '🌙' : '☀️'} ${hh}:${mm}`;
     },
   };
   world.setShadows(Q.shadows);
+  world.setTime(0.32);
   return world;
+}
+
+const _sd = new THREE.Vector3(), _ld = new THREE.Vector3(0.5, 0.75, 0.33), _c1 = new THREE.Color(), _c2 = new THREE.Color();
+
+// звёзды: точки на небесной сфере, видны ночью
+function addStars(scene) {
+  const n = 1400, pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const u = Math.random() * Math.PI * 2, v = Math.acos(Math.random() * 0.95);
+    pos[i * 3] = Math.sin(v) * Math.cos(u) * 330;
+    pos[i * 3 + 1] = Math.cos(v) * 330;
+    pos[i * 3 + 2] = Math.sin(v) * Math.sin(u) * 330;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const stars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+  stars.frustumCulled = false;
+  stars.renderOrder = -9;
+  scene.add(stars);
+  return stars;
 }
 
 function canvasTex(size, draw) {
@@ -128,15 +214,18 @@ function addSky(scene) {
       mid: { value: new THREE.Color(0x9ccbf0) },
       bottom: { value: new THREE.Color(0xd9ecf5) },
       sunDir: { value: new THREE.Vector3(30, 45, 20).normalize() },
+      night: { value: 0 },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`,
-    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sunDir; varying vec3 vDir;
+    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sunDir; uniform float night; varying vec3 vDir;
       void main(){
         float h = vDir.y;
         vec3 c = h > 0.0 ? mix(mid, top, pow(h, 0.6)) : bottom;
         c = mix(bottom, c, smoothstep(-0.02, 0.12, h));
         float s = max(dot(normalize(vDir), sunDir), 0.0);
-        c += vec3(1.0, 0.9, 0.7) * (pow(s, 600.0) * 3.0 + pow(s, 12.0) * 0.25);
+        c += vec3(1.0, 0.9, 0.7) * (pow(s, 600.0) * 3.0 + pow(s, 12.0) * 0.25) * (1.0 - night * 0.9);
+        float m = max(dot(normalize(vDir), -sunDir), 0.0);
+        c += vec3(0.85, 0.9, 1.0) * (smoothstep(0.9993, 0.9996, m) * 1.4 + pow(m, 40.0) * 0.12) * night;
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -146,6 +235,7 @@ function addSky(scene) {
   sky.frustumCulled = false;
   sky.renderOrder = -10;
   scene.add(sky);
+  return mat;
 }
 
 function addClouds(scene) {
@@ -168,6 +258,7 @@ function addClouds(scene) {
     }
   }
   group.add(mesh);
+  group.userData.mat = mat;
   scene.add(group);
   return group;
 }
@@ -230,6 +321,7 @@ function addTrees(scene) {
     for (const cr of crowns) { cr.setMatrixAt(i, m); cr.setColorAt(i, c); }
   }
   trunks.castShadow = true;
+  for (const cr of crowns) cr.castShadow = true;
   scene.add(trunks, ...crowns);
 }
 

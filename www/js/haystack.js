@@ -52,6 +52,84 @@ export function strawTexture() {
   return t;
 }
 
+// Клубок сена: небольшая тёмная сердцевина + много соломинок, обвивающих её по поверхности.
+// Соломинки — изогнутые полоски из 2 сегментов; нормали смотрят наружу (клубок освещается как шар).
+export function hayClumpGeometry(radius = 0.37, blades = 40, coreDetail = 1, withCore = true) {
+  const pos = [], nrm = [], col = [], uv = [];
+  const c = new THREE.Color();
+  const pushV = (p, n, color, u, v) => { pos.push(p.x, p.y, p.z); nrm.push(n.x, n.y, n.z); col.push(color.r, color.g, color.b); uv.push(u, v); };
+  // сердцевина
+  const core = new THREE.IcosahedronGeometry(radius * 0.8, coreDetail).toNonIndexed();
+  core.computeVertexNormals();
+  const cp = core.attributes.position, cn = core.attributes.normal;
+  const _p = new THREE.Vector3(), _n = new THREE.Vector3();
+  for (let i = 0; withCore && i < cp.count; i++) {
+    _p.fromBufferAttribute(cp, i);
+    _n.fromBufferAttribute(cn, i);
+    c.setHSL(0.11, 0.55, 0.42 + Math.random() * 0.08);
+    pushV(_p, _n, c, (_p.x + _p.z) * 1.6, (_p.y + _p.z * 0.5) * 1.6);
+  }
+  // соломинки
+  const n = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const pts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const L = new THREE.Vector3(), R = new THREE.Vector3();
+  for (let i = 0; i < blades; i++) {
+    n.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
+    t.crossVectors(n, Math.abs(n.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : up).normalize();
+    t.applyAxisAngle(n, Math.random() * Math.PI); // случайное направление по касательной
+    const len = radius * (1.0 + Math.random() * 0.9);
+    const w = radius * (0.06 + Math.random() * 0.05);
+    const r0 = radius * (0.86 + Math.random() * 0.2);
+    // три точки вдоль дуги по поверхности + небольшой «отлёт» концов
+    for (let k = 0; k < 3; k++) {
+      const s = (k - 1) * 0.5 * len;
+      pts[k].copy(n).multiplyScalar(r0).addScaledVector(t, s).normalize().multiplyScalar(r0 + (k === 1 ? 0 : radius * (0.04 + Math.random() * 0.1)));
+    }
+    c.setHSL(0.1 + Math.random() * 0.05, 0.55 + Math.random() * 0.35, 0.5 + Math.random() * 0.3);
+    const tipC = c.clone().multiplyScalar(1.12);
+    for (let k = 0; k < 2; k++) {
+      const a = pts[k], bb = pts[k + 1];
+      b.crossVectors(_n.copy(a).normalize(), t).normalize().multiplyScalar(w);
+      const aL = L.copy(a).add(b).clone(), aR = R.copy(a).sub(b).clone();
+      b.crossVectors(_n.copy(bb).normalize(), t).normalize().multiplyScalar(w * (k === 1 ? 0.5 : 1));
+      const bL = bb.clone().add(b), bR = bb.clone().sub(b);
+      const quad = [[aL, 0], [aR, 0], [bL, 1], [bL, 1], [aR, 0], [bR, 1]];
+      for (const [p, e] of quad) pushV(p, _n.copy(p).normalize(), e && k === 1 ? tipC : c, 0.2 + i * 0.013, k * 0.5 + e * 0.5);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
+// склеить геометрии с одинаковым набором атрибутов (недостающие uv/color — заполняются)
+function mergeGeos(...geos) {
+  const out = { position: [], normal: [], color: [], uv: [] };
+  for (const g of geos) {
+    const n = g.attributes.position.count;
+    out.position.push(...g.attributes.position.array);
+    out.normal.push(...g.attributes.normal.array);
+    if (g.attributes.color) out.color.push(...g.attributes.color.array); else for (let i = 0; i < n; i++) out.color.push(1, 1, 1);
+    if (g.attributes.uv) out.uv.push(...g.attributes.uv.array); else for (let i = 0; i < n; i++) out.uv.push(0.5, 0.5);
+  }
+  const r = new THREE.BufferGeometry();
+  r.setAttribute('position', new THREE.Float32BufferAttribute(out.position, 3));
+  r.setAttribute('normal', new THREE.Float32BufferAttribute(out.normal, 3));
+  r.setAttribute('color', new THREE.Float32BufferAttribute(out.color, 3));
+  r.setAttribute('uv', new THREE.Float32BufferAttribute(out.uv, 2));
+  return r;
+}
+
+// материал клубков сена (общий)
+let _hayMat = null;
+export function hayClumpMaterial() {
+  if (!_hayMat) _hayMat = new THREE.MeshLambertMaterial({ map: strawTexture(), vertexColors: true, side: THREE.DoubleSide });
+  return _hayMat;
+}
+
 // "пучок" торчащих соломинок: тонкие двусторонние полоски в разные стороны
 function tuftGeometry(n = 22) {
   const pos = [], col = [], c = new THREE.Color();
@@ -100,7 +178,7 @@ const _c = new THREE.Color();
 const BURNT = new THREE.Color(0x2a1a10);
 
 export class Haystack {
-  constructor(scene) {
+  constructor(scene, blades = 40) {
     this.scene = scene;
     const { cell, radius: R, layers } = STACK;
     this.N = Math.ceil(R / cell) + 1;
@@ -114,8 +192,9 @@ export class Haystack {
     this.MAX = max;
     this.MAXVIS = Math.min(max, 18000);
 
-    const geo = new THREE.IcosahedronGeometry(STACK.chunkSize, 0);
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: strawTexture() });
+    // пучок стога — клубок из соломинок (детальность зависит от качества графики)
+    const geo = hayClumpGeometry(STACK.chunkSize, blades, 0, true);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: strawTexture(), vertexColors: true, side: THREE.DoubleSide });
     this.material = mat;
     this.mesh = new THREE.InstancedMesh(geo, mat, this.MAXVIS);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -128,14 +207,15 @@ export class Haystack {
 
     // торчащие соломинки — только на пучках рядом с игроком (детализация вблизи)
     this.tuftMax = 2400;
-    this.tufts = new THREE.InstancedMesh(tuftGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.tuftMax);
+    this.tufts = new THREE.InstancedMesh(mergeGeos(hayClumpGeometry(STACK.chunkSize * 1.02, 28, 0, false), tuftGeometry(10)),
+      new THREE.MeshLambertMaterial({ map: mat.map, vertexColors: true, side: THREE.DoubleSide }), this.tuftMax);
     this.tufts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.tufts.frustumCulled = false;
     this.tufts.receiveShadow = true;
     this.tufts.count = 0;
     scene.add(this.tufts);
     this.tuftT = 0;
-    this.tuftRadius = 13;
+    this.tuftRadius = 11;
 
     // «сердцевина» стога: сплошная соломенная поверхность под пучками (карта высот по колонкам),
     // чтобы в щелях между пучками была видна солома, а не пустота

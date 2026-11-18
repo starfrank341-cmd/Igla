@@ -29,8 +29,9 @@ export class Controls {
       if (e.target.closest && e.target.closest('input,select')) return;
       this.keys.add(e.code);
       if (e.code === 'Space') this.onJump && this.onJump();
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.shift = true;
     });
-    addEventListener('keyup', e => this.keys.delete(e.code));
+    addEventListener('keyup', e => { this.keys.delete(e.code); if (e.code.startsWith('Shift')) this.shift = false; });
     addEventListener('blur', () => this.keys.clear());
   }
 

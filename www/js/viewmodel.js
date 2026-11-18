@@ -1,6 +1,7 @@
 // Руки и инструмент в кадре (вид от первого лица).
 // Рисуются отдельной сценой поверх основной (после очистки глубины), поэтому не "проваливаются" в сено.
 import * as THREE from '../vendor/three.module.min.js';
+import { hayClumpGeometry, hayClumpMaterial } from './haystack.js';
 
 const M = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
 
@@ -9,8 +10,10 @@ export class ViewModel {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.01, 10);
     this.ax = 0.27; this.lx = -0.3; this.ay = -0.24;
-    this.scene.add(new THREE.HemisphereLight(0xeef6ff, 0x4a5a30, 1.6));
+    this.hemi = new THREE.HemisphereLight(0xeef6ff, 0x4a5a30, 1.6);
+    this.scene.add(this.hemi);
     const d = new THREE.DirectionalLight(0xfff0d0, 2.2);
+    this.dir = d;
     d.position.set(1, 2, 1.5);
     this.scene.add(d);
 
@@ -37,7 +40,7 @@ export class ViewModel {
     this.left.add(lfore);
     const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.055, 0.085, 10, 1, true), M(0x8a5a2b, { side: THREE.DoubleSide }));
     basket.position.set(0, 0.0, -0.1);
-    this.hay = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), M(0xe8c45a));
+    this.hay = new THREE.Mesh(hayClumpGeometry(0.07, 34), hayClumpMaterial());
     this.hay.position.set(0, 0.04, -0.1);
     this.left.add(basket, this.hay);
     this.left.position.set(-0.3, -0.27, -0.62);
@@ -94,6 +97,13 @@ export class ViewModel {
   }
 
   grab() { this.swing = 1; }
+
+  // руки освещены так же, как мир: ночью темнее и с голубым оттенком
+  setDaylight(k) {
+    this.hemi.intensity = 0.45 + 1.15 * k;
+    this.dir.intensity = 0.35 + 1.85 * k;
+    this.hemi.color.setRGB(0.55 + 0.38 * k, 0.62 + 0.34 * k, 0.85 + 0.15 * k);
+  }
 
   resize(aspect) {
     this.camera.aspect = aspect;

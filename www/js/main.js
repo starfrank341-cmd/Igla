@@ -15,6 +15,7 @@ import { sfx, vibrate } from './audio.js';
 // дождаться игрового шрифта (для вывесок на холстах), но не дольше 1.5 с
 try { await Promise.race([Promise.all([document.fonts.load('900 32px Rubik'), document.fonts.load('700 16px Rubik')]), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
 
+const DAY_LENGTH = 720; // секунд на сутки
 const canvas = document.getElementById('c');
 const hadSave = loadState();
 const world = createWorld(canvas, state.settings.quality);
@@ -22,7 +23,7 @@ const { renderer, scene, camera } = world;
 renderer.autoClear = false;
 const vm = new ViewModel();
 const controls = new Controls(camera, canvas, document.getElementById('joy'), document.getElementById('knob'));
-const stack = new Haystack(scene);
+const stack = new Haystack(scene, (QUALITY[state.settings.quality] || QUALITY.high).blades);
 const needles = new Needles(scene, stack);
 const buildings = new Buildings(scene, stack);
 const player = new Player(scene);
@@ -64,6 +65,8 @@ const game = {
     resize();
   },
 
+  sprint: false,
+  toggleSprint() { this.sprint = !this.sprint; sfx.pick(); },
   hasBuilding(t) { return buildings.list.some(b => b.type === t); },
   hasReq(r) { return TOOLS[r] ? !!state.owned[r] : this.hasBuilding(r); },
 
@@ -197,6 +200,8 @@ const game = {
         return 'close';
       }
       case 'cd': this.cooldowns = {}; break;
+      case 'time': state.dayTime = +arg; world.setTime(state.dayTime); break;
+      case 'daySpeed': state.admin.daySpeed = +arg; break;
       case 'give': addNeedle({ r: +arg, q: rollQuality(state.upgrades.luck) }); break;
       case 'hide': case 'hideAim': {
         // спрятать иглу внутри стога: случайно или в пучок под прицелом (глубже на 2 слоя)
@@ -712,7 +717,12 @@ function frame() {
   time += dt;
 
   // параметры из улучшений
-  player.speed = up('walk');
+  const sprinting = (game.sprint || controls.shift) && player.moving;
+  player.speed = up('walk') * (game.sprint || controls.shift ? 1.7 : 1);
+  // при беге чуть расширяется обзор
+  const fovBase = camera.aspect < 1 ? 80 : 68;
+  const fovWant = fovBase + (sprinting ? 7 : 0);
+  if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, rawDt * 6); camera.updateProjectionMatrix(); }
   buildings.speed = up('conveyor');
   buildings.harv.speed = up('harvSpeed');
   buildings.harv.rate = up('harvRate');
@@ -725,9 +735,15 @@ function frame() {
   eyeY = wantEye < eyeY ? wantEye : eyeY + (wantEye - eyeY) * Math.min(1, rawDt * 14);
   focus.set(player.pos.x, eyeY, player.pos.z);
   controls.update(focus);
+  // смена дня и ночи: полный цикл — 12 минут (ночь короче за счёт быстрого хода в тёмное время)
+  const nightK = world.night > 0.6 ? 1.6 : 1;
+  state.dayTime = ((state.dayTime ?? 0.32) + dt * nightK * (state.admin.daySpeed || 1) / DAY_LENGTH) % 1;
+  world.setTime(state.dayTime);
+  buildings.night = world.night;
+  vm.setDaylight(1 - world.night);
   world.update(time, player.pos);
   vm.setTool(state.tool);
-  vm.update(rawDt, time, player.moving, fill, state.tool === 'detector' ? detS : 0);
+  vm.update(rawDt * (sprinting ? 1.6 : 1), time, player.moving, fill, state.tool === 'detector' ? detS : 0);
 
   stack.update(dt, time, player.pos);
   const scanner = buildings.list.find(b => b.type === 'scanner');
