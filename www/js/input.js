@@ -47,7 +47,7 @@ export class Controls {
       this.knobEl.style.transform = 'translate(-50%,-50%)';
       return;
     }
-    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, t: performance.now() });
+    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, t: e.timeStamp || performance.now() });
   }
 
   pmove(e) {
@@ -81,7 +81,8 @@ export class Controls {
     const p = this.looks.get(e.pointerId);
     if (!p) return;
     this.looks.delete(e.pointerId);
-    if (!cancel && p.moved <= 8 && performance.now() - p.t < 450 && e.target === this.dom) {
+    // время берём из самих событий: при подтормаживании кадра тап не теряется
+    if (!cancel && p.moved <= 8 && (e.timeStamp || performance.now()) - p.t < 450 && e.target === this.dom) {
       this.onTap && this.onTap(e.clientX, e.clientY);
     }
   }
