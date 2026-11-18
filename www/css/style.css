@@ -422,3 +422,10 @@ b, .cn, .pill, .menu-row button, .tab, .buy { font-weight: 700; }
 #btnSprint.on { background: linear-gradient(180deg, rgba(255,190,60,.75), rgba(240,130,20,.75)); border-color: #ffe08a; box-shadow: 0 0 16px rgba(255,170,40,.55); }
 
 #toasts { top: calc(env(safe-area-inset-top, 0px) + 96px); }
+
+/* потеря графики */
+#glLost { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  background: #1e2a36; color: #fff; font-weight: 700; font-size: 18px; }
+#glLost small { opacity: .7; font-weight: 500; }
+#glLost .spin { width: 40px; height: 40px; border-radius: 50%; border: 4px solid rgba(255,255,255,.2); border-top-color: #ffc83a; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

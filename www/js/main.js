@@ -21,6 +21,23 @@ const hadSave = loadState();
 const world = createWorld(canvas, state.settings.quality);
 const { renderer, scene, camera } = world;
 renderer.autoClear = false;
+
+// Потеря WebGL-контекста (сбой/перегрузка видеодрайвера Android — холст становится белым с «грустным» значком):
+// сохраняемся, ждём восстановления; если система не вернула графику — перезапускаем игру с сохранением.
+let glLost = false, glReloadT = 0;
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  glLost = true;
+  try { game.save(); } catch (err) {}
+  document.getElementById('glLost').classList.remove('hidden');
+  clearTimeout(glReloadT);
+  glReloadT = setTimeout(() => location.reload(), 4000);
+}, false);
+canvas.addEventListener('webglcontextrestored', () => {
+  glLost = false;
+  clearTimeout(glReloadT);
+  document.getElementById('glLost').classList.add('hidden');
+}, false);
 const vm = new ViewModel();
 const controls = new Controls(camera, canvas, document.getElementById('joy'), document.getElementById('knob'));
 const stack = new Haystack(scene, (QUALITY[state.settings.quality] || QUALITY.high).blades);
@@ -707,6 +724,7 @@ if (!hadSave) {
 const clock = new THREE.Clock();
 function frame() {
   requestAnimationFrame(frame);
+  if (glLost) return; // пока графика не восстановлена — ничего не рисуем
   const rawDt = Math.min(clock.getDelta(), 0.1);
   adaptQuality(rawDt);
   const dt = rawDt * (state.admin.timeScale || 1);
