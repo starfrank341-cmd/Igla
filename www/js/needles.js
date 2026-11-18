@@ -163,6 +163,15 @@ export class Needles {
     this.applyVisibility(n);
   }
 
+  // игла подцеплена сеноедом: висит над машиной, пока игрок не заберёт
+  catchBy(n, holder) {
+    n.state = 'caught';
+    n.chunk = -1;
+    n.holder = holder;
+    n.t = 0;
+    this.applyVisibility(n);
+  }
+
   pullInRadius(center, radius) {
     let c = 0;
     for (const n of this.list) if (n.state === 'hidden' && n.pos.distanceTo(center) <= radius) { this.expose(n); c++; }
@@ -239,6 +248,13 @@ export class Needles {
           n.droneT += dt;
           if (n.droneT > 8 / scannerLevel) this.collect(n, droneObj);
         }
+      } else if (n.state === 'caught') {
+        n.holder.getWorldPosition(n.pos);
+        n.to.set(n.pos.x, 0, n.pos.z);
+        n.t += dt;
+        n.mesh.position.set(n.pos.x, n.pos.y + 2.1 + Math.sin(n.t * 3) * 0.12, n.pos.z);
+        n.mesh.rotation.set(0.3, n.t * 2.5, 0.2);
+        if (this.scannerOn && n.beacon) { this.group.remove(n.beacon); n.beacon = null; }
       } else if (n.state === 'collecting') {
         n.t += dt * 2.2;
         const k = Math.min(1, n.t);

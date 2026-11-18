@@ -12,6 +12,9 @@ import { Controls } from './input.js';
 import { UI, fmt } from './ui.js';
 import { sfx, vibrate } from './audio.js';
 
+// дождаться игрового шрифта (для вывесок на холстах), но не дольше 1.5 с
+try { await Promise.race([Promise.all([document.fonts.load('900 32px Rubik'), document.fonts.load('700 16px Rubik')]), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
+
 const canvas = document.getElementById('c');
 const hadSave = loadState();
 const world = createWorld(canvas, state.settings.quality);
@@ -138,6 +141,7 @@ const game = {
   currentHint() {
     if (this.build || stack.fire) return null;
     if (state.hasLighter) return '🔥 Зажигалка готова! Нажми здесь, затем на стог';
+    if (stalledDock()) return '🚜 Сеноед нашёл иглу и заглох — подойди и нажми на него';
     if (state.carried.length) return `🫕 Игл при себе: ${state.carried.length} — отнеси в котёл (метка на экране)`;
     if (state.basket >= up('basket')) return '🧺 Корзина полна — неси в скупку или на конвейер (метка)';
     return null;
@@ -158,7 +162,7 @@ const game = {
     needles.clear();
     state.stackNeedles = needles.spawnForStack(needlesForLevel(state.stackLevel), state.upgrades.luck, state.stackLevel);
     state.meltedThisStack = 0;
-    for (const d of buildings.docks) { d.vehicle.col = null; d.vehicle.mode = 'idle'; }
+    for (const d of buildings.docks) { d.vehicle.col = null; d.vehicle.mode = 'idle'; d.vehicle.needle = null; }
     if (Math.hypot(player.pos.x, player.pos.z) < STACK.radius + 1) player.pos.set(STACK.radius + 3, 0, 3);
     this.save();
   },
@@ -277,6 +281,17 @@ needles.onExposed = n => {
 };
 
 // ---------- продажа ----------
+// сеноед подцепляет иглу из пучка, который ест, и глохнет
+buildings.needleIn = id => needles.list.find(n => n.state === 'hidden' && n.chunk === id) || null;
+buildings.onNeedleCaught = (dock, n) => {
+  needles.catchBy(n, dock.vehicle.group);
+  sfx.stall();
+  vibrate([40, 60, 40]);
+  const r = RARITIES[n.r];
+  ui.toast(`🚜 ${MACHINE_NAME} подцепил <b style="color:${r.color}">${r.name.toLowerCase()} иглу</b> и заглох! Подойди и нажми на него`, 'needle', r.color);
+};
+function stalledDock() { return buildings.docks.find(d => d.vehicle.mode === 'stalled' && d.vehicle.needle); }
+
 buildings.onSell = (hay, b) => sell(hay, tmpV.set(b.cx, 2.4, b.cz));
 
 function sell(hay, worldPos) {
@@ -284,9 +299,13 @@ function sell(hay, worldPos) {
   state.money += money;
   state.stats.earned += money;
   state.stats.straws += hay;
-  tmpV.copy(worldPos).project(camera);
-  if (tmpV.z < 1) ui.float('+$' + (money >= 10 ? fmt(money) : money.toFixed(1)), (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight);
-  sfx.coin();
+  // звук и надпись — только рядом со скупкой
+  const dist = Math.hypot(worldPos.x - player.pos.x, worldPos.z - player.pos.z);
+  sfx.coinAt(dist);
+  if (dist < 30) {
+    tmpV.copy(worldPos).project(camera);
+    if (tmpV.z < 1) ui.float('+$' + (money >= 10 ? fmt(money) : money.toFixed(1)), (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight);
+  }
 }
 
 stack.onBurnedOut = () => {
@@ -331,7 +350,12 @@ controls.onTap = () => {
   const bh = buildings.raycast(ray);
   const hayT = hay ? hay.t : Infinity;
   if (bh && bh.t < hayT) {
-    if (nearBuilding(bh.b)) interactBuilding(bh.b); else tooFar(Math.hypot(bh.b.cx - player.pos.x, bh.b.cz - player.pos.z));
+    if (bh.v) { // нажали на саму машину
+      const vp = bh.b.vehicle.group.position;
+      const d = Math.hypot(vp.x - player.pos.x, vp.z - player.pos.z);
+      if (d <= 4) interactBuilding(bh.b); else tooFar(d);
+    } else if (nearBuilding(bh.b)) interactBuilding(bh.b);
+    else tooFar(Math.hypot(bh.b.cx - player.pos.x, bh.b.cz - player.pos.z));
     return;
   }
   if (hay) {
@@ -357,7 +381,10 @@ function updateAim(dt) {
     const hayT = hay ? hay.t : Infinity;
     const n = needles.pickScreen(innerWidth / 2, innerHeight / 2, camera, innerWidth, innerHeight, 70);
     if (n) st = player.dist3(n.mesh.position) <= 6 ? 'needle' : 'far';
-    else if (bh && bh.t < hayT) st = nearBuilding(bh.b) ? 'bld' : 'far';
+    else if (bh && bh.t < hayT) {
+      const near = bh.v ? bh.b.vehicle.group.position.distanceTo(tmpV.set(player.pos.x, bh.b.vehicle.group.position.y, player.pos.z)) <= 4 : nearBuilding(bh.b);
+      st = near ? (bh.v && bh.b.vehicle.mode === 'stalled' ? 'needle' : 'bld') : 'far';
+    }
     else if (hay) {
       const lim = state.tool === 'lighter' || state.tool === 'magnet' ? 9 : PLAYER.reach;
       st = player.dist3(ray.at(hay.t, tmpV)) <= lim ? 'hay' : 'far';
@@ -375,6 +402,8 @@ function waypointTarget() {
   if (game.build) return null;
   if (game.wpNeedle && game.wpNeedle.state === 'ground') return { p: wpPos.copy(game.wpNeedle.pos), label: '🪡 Игла' };
   game.wpNeedle = null;
+  const sd = stalledDock();
+  if (sd) return { p: wpPos.copy(sd.vehicle.group.position).setY(1.5), label: '🚜 Сеноед с иглой' };
   if (state.carried.length) {
     const c = buildings.list.find(b => b.type === 'cauldron');
     if (c) return { p: wpPos.set(c.cx, 1.4, c.cz), label: '🫕 Котёл' };
@@ -501,6 +530,14 @@ function interactBuilding(b) {
       return;
     case 'harvester': {
       const v = b.vehicle;
+      if (v.mode === 'stalled' && v.needle) {
+        needles.collect(v.needle, player.hand);
+        v.needle = null;
+        v.mode = 'idle';
+        sfx.scoop();
+        ui.toast(`🚜 Игла у тебя! ${MACHINE_NAME} снова завёлся`, 'good');
+        return;
+      }
       const conn = buildings.connected(b);
       ui.toast(`🚜 ${MACHINE_NAME}: бак ${Math.floor(v.hay)}/${buildings.harv.cap}, в гараже ${Math.floor(b.store)}. ` +
         (conn ? 'Подключён к конвейеру ✅' : '❗ Не подключён: поставь конвейер вплотную к гаражу (с любой стороны) и доведи до скупки.'), conn ? 'info' : 'warn');
@@ -702,6 +739,7 @@ function frame() {
     scanner.drone.rotation.y += dt * 2;
   }
   needles.update(dt, time, scanner ? state.upgrades.scanner : 0, scanner ? scanner.drone : null);
+  buildings.cauldronInfo = { melted: state.meltedThisStack, total: state.stackNeedles, melting: meltQueue.length > 0, ready: state.hasLighter };
   buildings.update(dt, time);
   fx.update(dt);
   straws.update(dt);

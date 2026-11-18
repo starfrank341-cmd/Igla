@@ -61,6 +61,117 @@ function baleGeometry() {
   return g;
 }
 
+// доски амбара: красные вертикальные доски со швами и сучками
+function plankTexture() {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const w = S / 8;
+  for (let i = 0; i < 8; i++) {
+    g.fillStyle = `hsl(${4 + Math.random() * 6}, ${55 + Math.random() * 15}%, ${30 + Math.random() * 8}%)`;
+    g.fillRect(i * w, 0, w, S);
+    for (let k = 0; k < 14; k++) { // волокна
+      g.strokeStyle = `rgba(0,0,0,${0.05 + Math.random() * 0.08})`;
+      g.lineWidth = 1;
+      const x = i * w + Math.random() * w;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (Math.random() - 0.5) * 4, S); g.stroke();
+    }
+    if (Math.random() < 0.6) { // сучок
+      g.fillStyle = 'rgba(40,10,5,0.45)';
+      g.beginPath(); g.ellipse(i * w + w / 2, Math.random() * S, 3, 6, 0, 0, 6.3); g.fill();
+    }
+    g.fillStyle = 'rgba(20,5,3,0.75)'; g.fillRect(i * w, 0, 2, S); // шов
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+// черепица
+function shingleTexture() {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#3b2a22'; g.fillRect(0, 0, S, S);
+  const rows = 8, h = S / rows;
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * h * 0.75;
+    for (let x = -h; x < S + h; x += h * 1.5) {
+      g.fillStyle = `hsl(${10 + Math.random() * 10}, ${25 + Math.random() * 15}%, ${22 + Math.random() * 10}%)`;
+      g.fillRect(x + off + 1, r * h + 1, h * 1.5 - 2, h - 2);
+      g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x + off + 1, r * h + h - 3, h * 1.5 - 2, 2);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+// двустворчатая дверь амбара с белыми укосинами «X»
+function barnDoorTexture() {
+  const W = 128, H = 128;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#7a1e14'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#f2ead8'; g.lineWidth = 7;
+  g.strokeRect(4, 4, W - 8, H - 8);
+  g.beginPath(); g.moveTo(W / 2, 4); g.lineTo(W / 2, H - 4); g.stroke();
+  g.lineWidth = 6;
+  for (const x0 of [4, W / 2]) {
+    g.beginPath(); g.moveTo(x0, 4); g.lineTo(x0 + W / 2 - 4, H - 4); g.moveTo(x0 + W / 2 - 4, 4); g.lineTo(x0, H - 4); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// вывеска скупки с монетой
+function sellerSignTexture() {
+  const W = 512, H = 128;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#5a3a1c'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#7a5228'; g.fillRect(8, 8, W - 16, H - 16);
+  for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(8, 8 + i * 19, W - 16, 2); }
+  g.fillStyle = '#ffcf3a'; g.beginPath(); g.arc(70, H / 2, 38, 0, 6.3); g.fill();
+  g.fillStyle = '#c98f10'; g.beginPath(); g.arc(70, H / 2, 30, 0, 6.3); g.fill();
+  g.fillStyle = '#fff2b0'; g.font = "900 46px Rubik, sans-serif"; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('$', 70, H / 2 + 3);
+  g.font = "900 54px Rubik, sans-serif"; g.fillStyle = '#ffe9a8';
+  g.strokeStyle = '#3a2208'; g.lineWidth = 6; g.strokeText('СКУПКА', 300, H / 2 + 4); g.fillText('СКУПКА', 300, H / 2 + 4);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+function smokeTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grd.addColorStop(0, 'rgba(90,90,90,0.9)'); grd.addColorStop(1, 'rgba(90,90,90,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+function glowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,240,180,1)'); grd.addColorStop(0.3, 'rgba(255,150,40,0.7)'); grd.addColorStop(1, 'rgba(255,80,0,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
 function beltTexture() {
   const c = document.createElement('canvas');
   c.width = 64; c.height = 64;
@@ -221,23 +332,88 @@ export class Buildings {
   // ---------- модели ----------
   make_seller(b) {
     const g = new THREE.Group();
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.6, 1.9), new THREE.MeshLambertMaterial({ color: 0xb23a2a }));
-    wall.position.y = 0.8;
-    const roofGeo = new THREE.CylinderGeometry(0.01, 1.5, 0.9, 4, 1); roofGeo.rotateY(Math.PI / 4);
-    const roof = new THREE.Mesh(roofGeo, new THREE.MeshLambertMaterial({ color: 0x5a3020, flatShading: true }));
-    roof.position.y = 2.05;
-    const signTex = textTexture('СКУПКА');
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-    for (let i = 0; i < 4; i++) {
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.38), signMat);
-      const a = i * Math.PI / 2;
-      sign.position.set(Math.cos(a) * 0.96, 1.25, Math.sin(a) * 0.96);
-      sign.rotation.y = -a + Math.PI / 2;
+    if (!this.sellerMats) {
+      const planks = plankTexture();
+      this.sellerMats = {
+        wall: new THREE.MeshLambertMaterial({ map: planks }),
+        roof: (() => { const t = shingleTexture(); t.repeat.set(1.2, 1.2); return new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide }); })(),
+        trim: new THREE.MeshLambertMaterial({ color: 0xf2ead8 }),
+        door: new THREE.MeshLambertMaterial({ map: barnDoorTexture() }),
+        sign: new THREE.MeshBasicMaterial({ map: sellerSignTexture() }),
+        hole: new THREE.MeshBasicMaterial({ color: 0x140a05 }),
+        frame: new THREE.MeshLambertMaterial({ color: 0xe0a020 }),
+        coin: new THREE.MeshPhongMaterial({ color: 0xffc928, emissive: 0x6a4a00, shininess: 80, specular: 0xffffff }),
+        stone: new THREE.MeshLambertMaterial({ color: 0x8a8a84, flatShading: true }),
+      };
+    }
+    const m = this.sellerMats;
+    const W = 1.86, H = 1.35;
+    // каменный цоколь
+    const base = new THREE.Mesh(new THREE.BoxGeometry(W + 0.12, 0.18, W + 0.12), m.stone);
+    base.position.y = 0.09;
+    // стены
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(W, H, W), m.wall);
+    wall.position.y = 0.18 + H / 2;
+    g.add(base, wall);
+    // белые угловые стойки и пояс
+    for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, H + 0.02, 0.1), m.trim);
+      post.position.set(x * W / 2, 0.18 + H / 2, z * W / 2);
+      g.add(post);
+    }
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(W + 0.04, 0.07, W + 0.04), m.trim);
+    belt.position.y = 0.18 + H;
+    g.add(belt);
+    // двускатная крыша: призма, торцы — доски, скаты — черепица
+    const shape = new THREE.Shape();
+    shape.moveTo(-W / 2 - 0.2, 0); shape.lineTo(0, 0.95); shape.lineTo(W / 2 + 0.2, 0); shape.lineTo(-W / 2 - 0.2, 0);
+    const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: W + 0.3, bevelEnabled: false });
+    roofGeo.translate(0, 0, -(W + 0.3) / 2);
+    const roof = new THREE.Mesh(roofGeo, [m.wall, m.roof]);
+    roof.position.y = 0.18 + H;
+    g.add(roof);
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, W + 0.4), m.trim);
+    ridge.position.y = 0.18 + H + 0.98;
+    g.add(ridge);
+    // дверь и вывеска со стороны стога (-x) и вывеска с другой стороны
+    const door = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.05), m.door);
+    door.position.set(-W / 2 - 0.006, 0.18 + 0.55, 0); door.rotation.y = -Math.PI / 2;
+    g.add(door);
+    for (const sx of [-1, 1]) {
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.375), m.sign);
+      sign.position.set(sx * (W / 2 + 0.03), 0.18 + H + 0.25, 0);
+      sign.rotation.y = sx < 0 ? -Math.PI / 2 : Math.PI / 2;
       g.add(sign);
     }
-    const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.35, 0.3, 8, 1, true), new THREE.MeshLambertMaterial({ color: 0xe0a020, side: THREE.DoubleSide }));
-    hole.position.y = 2.6;
-    g.add(wall, roof, hole);
+    // приёмные окна для конвейера на каждой стороне
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      if (i === 2) continue; // со стороны двери окна нет — там дверь
+      const fr = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.5, 0.04), m.frame);
+      const hole = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.38), m.hole);
+      const nx = Math.cos(a), nz = Math.sin(a);
+      fr.position.set(nx * (W / 2 + 0.01), 0.55, nz * (W / 2 + 0.01));
+      fr.rotation.y = -a + Math.PI / 2;
+      hole.position.set(nx * (W / 2 + 0.035), 0.55, nz * (W / 2 + 0.035));
+      hole.rotation.y = -a + Math.PI / 2;
+      g.add(fr, hole);
+    }
+    // вращающаяся монета на крыше
+    const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.07, 24), m.coin);
+    coin.rotation.x = Math.PI / 2;
+    const coinHolder = new THREE.Group();
+    coinHolder.add(coin);
+    coinHolder.position.y = 0.18 + H + 1.45;
+    const dollar = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), new THREE.MeshBasicMaterial({ map: textTexture('$', 64, 64, 'rgba(0,0,0,0)', '#8a5a00'), transparent: true, side: THREE.DoubleSide }));
+    dollar.position.z = 0.04;
+    coin.add(dollar);
+    dollar.rotation.x = -Math.PI / 2;
+    dollar.position.set(0, 0.04, 0);
+    const dollar2 = dollar.clone(); dollar2.position.y = -0.04; dollar2.rotation.x = Math.PI / 2;
+    coin.add(dollar2);
+    g.add(coinHolder);
+    b.coin = coinHolder;
+    b.pulse = 0;
     return g;
   }
 
@@ -260,24 +436,125 @@ export class Buildings {
 
   make_cauldron(b) {
     const g = new THREE.Group();
-    const pts = [];
-    for (let i = 0; i <= 8; i++) { const a = (i / 8) * Math.PI * 0.55; pts.push(new THREE.Vector2(0.15 + Math.sin(a) * 0.55, 0.15 + (1 - Math.cos(a)) * 0.8)); }
-    pts.push(new THREE.Vector2(0.62, 0.9));
-    const pot = new THREE.Mesh(new THREE.LatheGeometry(pts, 14), new THREE.MeshLambertMaterial({ color: 0x2b2b30, side: THREE.DoubleSide }));
-    pot.position.y = 0.25;
-    const liquid = new THREE.Mesh(new THREE.CircleGeometry(0.56, 14), new THREE.MeshBasicMaterial({ color: 0xff7a1a }));
-    liquid.rotation.x = -Math.PI / 2; liquid.position.y = 1.0;
-    const fire = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.5, 6), new THREE.MeshBasicMaterial({ color: 0xff5a10, transparent: true, opacity: 0.85 }));
-    fire.position.y = 0.2;
-    const logs = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.1, 0.12), new THREE.MeshLambertMaterial({ color: 0x5a3a20 }));
-    logs.position.y = 0.05;
-    const logs2 = logs.clone(); logs2.rotation.y = Math.PI / 2;
-    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTexture('КОТЁЛ', 256, 64, '#333', '#ffb060') }));
-    sign.scale.set(1.0, 0.25, 1);
-    sign.position.set(0, 1.6, 0);
-    b.liquid = liquid; b.fire = fire; b.sign = sign;
-    g.add(pot, liquid, fire, logs, logs2, sign);
+    // профиль котла (внешняя стенка) — по нему же считается радиус расплава
+    const prof = [];
+    for (let i = 0; i <= 12; i++) {
+      const a = (i / 12) * Math.PI * 0.62;
+      prof.push(new THREE.Vector2(0.08 + Math.sin(a) * 0.68, (1 - Math.cos(a)) * 0.62));
+    }
+    prof.push(new THREE.Vector2(0.68, 0.68));
+    b.prof = prof;
+    const iron = new THREE.MeshPhongMaterial({ color: 0x3a3a42, specular: 0x8a8a8a, shininess: 40, side: THREE.DoubleSide });
+    const potY = 0.32;
+    const pot = new THREE.Mesh(new THREE.LatheGeometry(prof, 24), iron);
+    pot.position.y = potY;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.69, 0.05, 8, 28), iron);
+    rim.rotation.x = Math.PI / 2; rim.position.y = potY + 0.68;
+    g.add(pot, rim);
+    for (const sx of [1, -1]) { // ручки
+      const h = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.025, 6, 12, Math.PI), iron);
+      h.position.set(sx * 0.74, potY + 0.6, 0); h.rotation.set(0, Math.PI / 2, sx > 0 ? -Math.PI / 2 : Math.PI / 2);
+      g.add(h);
+    }
+    for (let i = 0; i < 3; i++) { // ножки
+      const a = i * Math.PI * 2 / 3;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.4, 6), iron);
+      leg.position.set(Math.cos(a) * 0.45, 0.2, Math.sin(a) * 0.45);
+      leg.rotation.set(Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25);
+      g.add(leg);
+    }
+    // каменный очаг и дрова
+    const stone = new THREE.MeshLambertMaterial({ color: 0x77736c, flatShading: true });
+    const stoneGeo = new THREE.DodecahedronGeometry(0.13, 0);
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2;
+      const st = new THREE.Mesh(stoneGeo, stone);
+      st.position.set(Math.cos(a) * 0.78, 0.06, Math.sin(a) * 0.78);
+      st.rotation.set(i, i * 2, i * 3);
+      st.scale.set(1.1, 0.7, 1);
+      g.add(st);
+    }
+    const logMat = new THREE.MeshLambertMaterial({ color: 0x5a3a20 });
+    for (let i = 0; i < 3; i++) {
+      const lg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 6), logMat);
+      lg.rotation.set(Math.PI / 2, 0, i * Math.PI / 3); lg.position.y = 0.07;
+      g.add(lg);
+    }
+    // огонь: несколько языков + свечение
+    b.flames = [];
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xff7a18, transparent: true, opacity: 0.9 });
+    const flameMat2 = new THREE.MeshBasicMaterial({ color: 0xffd040, transparent: true, opacity: 0.9 });
+    for (let i = 0; i < 5; i++) {
+      const f = new THREE.Mesh(new THREE.ConeGeometry(0.1 + Math.random() * 0.06, 0.35 + Math.random() * 0.2, 6), i % 2 ? flameMat2 : flameMat);
+      const a = i / 5 * Math.PI * 2;
+      f.position.set(Math.cos(a) * 0.18, 0.25, Math.sin(a) * 0.18);
+      f.userData.ph = Math.random() * 6;
+      b.flames.push(f); g.add(f);
+    }
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.scale.set(1.6, 1.0, 1); glow.position.y = 0.3;
+    b.glow = glow; g.add(glow);
+    // расплав: светящийся металл, уровень зависит от числа переплавленных игл
+    const liquid = new THREE.Mesh(new THREE.CircleGeometry(1, 28), new THREE.MeshBasicMaterial({ color: 0xffa040 }));
+    liquid.rotation.x = -Math.PI / 2;
+    b.liquid = liquid; b.potY = potY;
+    g.add(liquid);
+    const melt = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    melt.scale.set(1.2, 0.6, 1);
+    b.meltGlow = melt; g.add(melt);
+    // пузыри
+    b.bubbles = [];
+    const bubMat = new THREE.MeshBasicMaterial({ color: 0xffe08a });
+    for (let i = 0; i < 4; i++) {
+      const bb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), bubMat);
+      bb.userData.t = Math.random();
+      b.bubbles.push(bb); g.add(bb);
+    }
+    // табличка прогресса над котлом
+    const lc = document.createElement('canvas');
+    lc.width = 256; lc.height = 72;
+    const labelTex = new THREE.CanvasTexture(lc);
+    labelTex.colorSpace = THREE.SRGBColorSpace;
+    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTex, transparent: true }));
+    label.scale.set(1.3, 0.37, 1);
+    label.position.y = 1.65;
+    b.label = label; b.labelCanvas = lc; b.labelTex = labelTex; b.labelKey = '';
+    g.add(label);
+    b.fill = 0;
     return g;
+  }
+
+  // радиус котла на высоте h (по профилю), для уровня расплава
+  potRadiusAt(b, h) {
+    const p = b.prof;
+    for (let i = 1; i < p.length; i++) {
+      if (p[i].y >= h) {
+        const k = (h - p[i - 1].y) / Math.max(1e-6, p[i].y - p[i - 1].y);
+        return p[i - 1].x + (p[i].x - p[i - 1].x) * k;
+      }
+    }
+    return p[p.length - 1].x;
+  }
+
+  drawCauldronLabel(b, melted, total, ready) {
+    const key = `${melted}/${total}/${ready}`;
+    if (key === b.labelKey) return;
+    b.labelKey = key;
+    const g = b.labelCanvas.getContext('2d');
+    const W = 256, H = 72;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = 'rgba(20,14,10,0.82)';
+    g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 18); g.fill();
+    g.strokeStyle = ready ? '#ff8a20' : '#ffb060'; g.lineWidth = 4; g.stroke();
+    // полоса прогресса
+    const k = total ? melted / total : 0;
+    g.fillStyle = 'rgba(255,255,255,0.15)'; g.beginPath(); g.roundRect(18, H - 22, W - 36, 9, 5); g.fill();
+    const grd = g.createLinearGradient(18, 0, W - 18, 0);
+    grd.addColorStop(0, '#ffcf40'); grd.addColorStop(1, '#ff5a10');
+    g.fillStyle = grd; g.beginPath(); g.roundRect(18, H - 22, Math.max(9, (W - 36) * k), 9, 5); g.fill();
+    g.fillStyle = '#fff1d0'; g.font = '900 30px Rubik, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(ready ? '🔥 ЗАЖИГАЛКА!' : `КОТЁЛ  ${melted} / ${total}`, W / 2, 26);
+    b.labelTex.needsUpdate = true;
   }
 
   make_scanner(b) {
@@ -335,7 +612,14 @@ export class Buildings {
     const ps = this.parkSpot(dock);
     g.position.set(ps.x, 0, ps.z);
     this.scene.add(g);
-    return { group: g, tank, rotor, wheels, mode: 'idle', col: null, hay: 0, acc: 0, heading: 0 };
+    const smoke = [];
+    if (!this.smokeTex) this.smokeTex = smokeTexture();
+    for (let i = 0; i < 4; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smokeTex, transparent: true, depthWrite: false }));
+      sp.visible = false; sp.userData.t = i / 4;
+      g.add(sp); smoke.push(sp);
+    }
+    return { group: g, tank, rotor, wheels, smoke, mode: 'idle', col: null, hay: 0, acc: 0, heading: 0, needle: null, smokeT: 0 };
   }
 
   // ---------- логика ----------
@@ -390,6 +674,7 @@ export class Buildings {
               continue;
             } else if (next && next.type === 'seller') {
               c.items.shift(); i--;
+              next.pulse = 1;
               this.onSell && this.onSell(it.hay, next);
               continue;
             }
@@ -427,8 +712,38 @@ export class Buildings {
 
     for (const b of this.list) {
       if (b.type === 'cauldron') {
-        b.fire.scale.set(1 + Math.sin(time * 13) * 0.1, 1 + Math.sin(time * 17) * 0.2, 1 + Math.cos(time * 11) * 0.1);
-        b.liquid.material.color.setHSL(0.07, 1, 0.5 + Math.sin(time * 3) * 0.06);
+        const ci = this.cauldronInfo || { melted: 0, total: 1, melting: false, ready: false };
+        for (const f of b.flames) {
+          const ph = f.userData.ph;
+          f.scale.set(1 + Math.sin(time * 11 + ph) * 0.15, 0.8 + Math.abs(Math.sin(time * 9 + ph * 2)) * (ci.melting ? 0.9 : 0.45), 1);
+        }
+        b.glow.material.opacity = 0.7 + Math.sin(time * 15) * 0.15;
+        // уровень расплава плавно растёт к доле переплавленных игл
+        const want = ci.total ? Math.min(1, ci.melted / ci.total) : 0;
+        b.fill += (want - b.fill) * Math.min(1, dt * 2);
+        const show = b.fill > 0.01;
+        b.liquid.visible = b.meltGlow.visible = show;
+        const h = 0.1 + b.fill * 0.55;
+        const r = this.potRadiusAt(b, h) - 0.02;
+        b.liquid.position.y = b.potY + h;
+        b.liquid.scale.set(r, r, 1);
+        b.liquid.material.color.setHSL(0.06 + Math.sin(time * 2) * 0.01, 1, 0.45 + Math.sin(time * 3) * 0.04 + (ci.melting ? 0.08 : 0));
+        b.meltGlow.position.y = b.potY + h + 0.15;
+        b.meltGlow.material.opacity = 0.35 + b.fill * 0.4;
+        for (const bb of b.bubbles) {
+          bb.visible = show;
+          bb.userData.t += dt * (ci.melting ? 1.6 : 0.6);
+          if (bb.userData.t > 1) { bb.userData.t = 0; const a = Math.random() * 6.3, rr = Math.random() * r * 0.7; bb.userData.x = Math.cos(a) * rr; bb.userData.z = Math.sin(a) * rr; }
+          const k = bb.userData.t;
+          bb.position.set(bb.userData.x || 0, b.potY + h + 0.01, bb.userData.z || 0);
+          bb.scale.setScalar(Math.sin(k * Math.PI) * 1.2 + 0.01);
+        }
+        this.drawCauldronLabel(b, ci.melted, ci.total, ci.ready);
+      } else if (b.type === 'seller') {
+        b.coin.rotation.y += dt * 1.6;
+        b.pulse = Math.max(0, b.pulse - dt * 3);
+        b.coin.scale.setScalar(1 + Math.sin(b.pulse * Math.PI) * 0.35);
+        b.coin.position.y = 0.18 + 1.35 + 1.45 + Math.sin(time * 2) * 0.05;
       } else if (b.type === 'scanner') {
         b.head.rotation.y += dt * 1.5;
       }
@@ -476,12 +791,26 @@ export class Buildings {
         v.rotor.rotation.z -= dt * 14;
         v.acc += this.harv.rate * dt;
         while (v.acc >= 1 && c.cells.length && v.hay < cap) {
+          // в пучке игла? — машина подцепляет её и глохнет
+          const nd = this.needleIn && this.needleIn(c.cells[0]);
+          if (nd) {
+            c.claimed = false; v.col = null; v.mode = 'stalled'; v.needle = nd; v.smokeT = 0;
+            this.onNeedleCaught && this.onNeedleCaught(d, nd);
+            break;
+          }
           const got = st.take(c.cells[0], Math.min(Math.floor(v.acc), Math.ceil(cap - v.hay)));
           if (!got) break;
           v.acc -= got;
           v.hay += got;
         }
-        if (v.hay >= cap) { c.claimed = false; v.col = null; v.mode = 'return'; }
+        if (v.mode === 'eat' && v.hay >= cap) { c.claimed = false; v.col = null; v.mode = 'return'; }
+        break;
+      }
+      case 'stalled': {
+        // заглох: дымит, пока игрок не заберёт иглу
+        if (!v.needle || v.needle.state !== 'caught') { v.needle = null; v.mode = 'idle'; break; }
+        v.smokeT += dt;
+        v.group.position.y = Math.abs(Math.sin(v.smokeT * 20)) * 0.01;
         break;
       }
       case 'return':
@@ -496,6 +825,16 @@ export class Buildings {
       }
     }
     v.tank.scale.y = 0.15 + 0.85 * Math.min(1, v.hay / cap);
+    const stalled = v.mode === 'stalled';
+    for (const sp of v.smoke) {
+      sp.visible = stalled;
+      if (!stalled) continue;
+      sp.userData.t = (sp.userData.t + dt * 0.6) % 1;
+      const k = sp.userData.t;
+      sp.position.set(-0.3 + Math.sin(k * 5) * 0.1, 1.3 + k * 1.4, 0);
+      sp.scale.setScalar(0.3 + k * 0.8);
+      sp.material.opacity = (1 - k) * 0.7;
+    }
     let dr = -v.heading - g.rotation.y;
     while (dr > Math.PI) dr -= Math.PI * 2;
     while (dr < -Math.PI) dr += Math.PI * 2;
@@ -517,10 +856,12 @@ export class Buildings {
       pt.set(g.position.x, 0.7, g.position.z);
       if (ray.distanceSqToPoint(pt) < 0.8) {
         const dd = pt.distanceTo(ray.origin);
-        if (dd < bd) { bd = dd; best = d; }
+        if (dd < bd) { bd = dd; best = d; this._hitVehicle = d; }
       }
     }
-    return best ? { b: best, t: bd } : null;
+    const veh = best && this._hitVehicle === best && best.vehicle && Math.abs(bd - best.vehicle.group.position.distanceTo(ray.origin)) < 1.5;
+    this._hitVehicle = null;
+    return best ? { b: best, t: bd, v: !!veh } : null;
   }
 
   serialize() {

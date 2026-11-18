@@ -27,6 +27,47 @@ function tone(freq, dur = 0.08, type = 'sine', vol = 0.15, slide = 0, delay = 0)
   o.stop(t + dur + 0.02);
 }
 
+// шум для «шуршания» соломы (буфер создаётся один раз)
+let noiseBuf = null;
+function noise(c) {
+  if (!noiseBuf) {
+    noiseBuf = c.createBuffer(1, c.sampleRate * 0.5, c.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) { last = last * 0.55 + (Math.random() * 2 - 1) * 0.45; d[i] = last; }
+  }
+  return noiseBuf;
+}
+
+// мягкий шорох сена: отфильтрованный шум с хрустящими щелчками
+function rustle(vol = 0.5, dur = 0.22) {
+  if (!state.settings.sound) return;
+  const c = ac(); if (!c) return;
+  const t = c.currentTime;
+  const src = c.createBufferSource();
+  src.buffer = noise(c);
+  src.playbackRate.value = 0.8 + Math.random() * 0.4;
+  const bp = c.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(2200 + Math.random() * 1200, t);
+  bp.frequency.exponentialRampToValueAtTime(900 + Math.random() * 400, t + dur);
+  bp.Q.value = 0.9;
+  const hp = c.createBiquadFilter();
+  hp.type = 'highpass'; hp.frequency.value = 500;
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  const n = 3 + (Math.random() * 3 | 0);
+  for (let i = 0; i < n; i++) {
+    const tt = t + (i / n) * dur * 0.8 + Math.random() * 0.02;
+    g.gain.linearRampToValueAtTime(vol * (0.5 + Math.random() * 0.5) * 0.35, tt + 0.008);
+    g.gain.linearRampToValueAtTime(vol * 0.06, tt + 0.03);
+  }
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(hp).connect(bp).connect(g).connect(c.destination);
+  src.start(t, Math.random() * 0.25);
+  src.stop(t + dur + 0.02);
+}
+
 let lastPick = 0;
 export const sfx = {
   unlock() { ac(); },
@@ -34,7 +75,20 @@ export const sfx = {
     const now = performance.now();
     if (now - lastPick < 40) return;
     lastPick = now;
-    tone(260 + Math.random() * 80, 0.06, 'triangle', 0.08, -120);
+    rustle(0.55, 0.2 + Math.random() * 0.08);
+  },
+  // продажа: громкость зависит от расстояния до скупки (дальше 18 м — не слышно)
+  coinAt(dist) {
+    const k = 1 - dist / 18;
+    if (k <= 0) return;
+    const v = 0.045 * k * k;
+    tone(988, 0.06, 'square', v); tone(1319, 0.12, 'square', v, 0, 0.06);
+  },
+  // сеноед нашёл иглу: звон + чихание и остановка мотора
+  stall() {
+    tone(1500, 0.15, 'sine', 0.1); tone(2000, 0.25, 'sine', 0.08, 0, 0.1);
+    for (let i = 0; i < 4; i++) tone(70 - i * 8, 0.12, 'sawtooth', 0.09 - i * 0.015, -20, 0.3 + i * 0.16);
+    tone(55, 0.5, 'sawtooth', 0.05, -30, 0.95);
   },
   scoop() { tone(180, 0.15, 'sawtooth', 0.06, -100); tone(320, 0.1, 'triangle', 0.06, -150, 0.04); },
   full() { tone(200, 0.12, 'square', 0.06); tone(150, 0.18, 'square', 0.06, 0, 0.12); },

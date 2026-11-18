@@ -48,7 +48,7 @@ export class UI {
       const b = document.createElement('button');
       b.className = 'tool' + (id === 'lighter' ? ' lighter' : '');
       b.innerHTML = `<span class="ti">${t.icon}</span><span class="tn">${t.name}</span><span class="cd"></span>` +
-        (t.price ? `<span class="lock">🔒 $${fmt(t.price)}</span>` : '');
+        (t.price ? `<span class="price">🔒 $${fmt(t.price)}</span>` : '');
       b.onclick = () => this.game.toolPressed(id);
       el.appendChild(b);
       this.toolBtns[id] = b;
@@ -107,8 +107,12 @@ export class UI {
     }
     this.refreshTools(now);
 
-    if (this.panel && now - (this.lastPanelRefresh || 0) > 0.6 && this.last.panelMoney !== Math.floor(state.money)) {
-      this.lastPanelRefresh = now;
+    // автообновление открытой панели (цены/доступность) — по реальному времени, не игровому,
+    // и не трогаем панель, пока пользователь работает со списком/полем (иначе список закрывается)
+    const real = performance.now() / 1000;
+    const busy = document.activeElement && $('panelBody').contains(document.activeElement) && /SELECT|INPUT/.test(document.activeElement.tagName);
+    if (this.panel && this.panel !== 'admin' && !busy && real - (this.lastPanelRefresh || 0) > 0.8 && this.last.panelMoney !== Math.floor(state.money)) {
+      this.lastPanelRefresh = real;
       this.render();
     }
   }

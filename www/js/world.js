@@ -294,7 +294,7 @@ export function textTexture(text, w = 256, h = 64, bg = '#7a2a1a', fg = '#ffe9b0
   const g = c.getContext('2d');
   g.fillStyle = bg; g.fillRect(0, 0, w, h);
   g.fillStyle = fg;
-  g.font = `bold ${Math.floor(h * 0.55)}px sans-serif`;
+  g.font = `900 ${Math.floor(h * 0.55)}px Rubik, sans-serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText(text, w / 2, h / 2 + 2);
   const t = new THREE.CanvasTexture(c);
