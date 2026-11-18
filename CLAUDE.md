@@ -25,7 +25,7 @@
   `igla-v-stoge-rustore.apk` (`FLAVOR=store` → `window.GAME_FLAVOR='store'`: нет кнопки ⚙️, `game.admin` выключен,
   `window.__game` не публикуется, тестовые настройки state.admin сбрасываются).
 - `store/` — материалы для RuStore: скриншоты 1920×1080, описание, политика конфиденциальности, инструкция.
-  Скриншоты снимаются Playwright'ом (viewport 960×540, deviceScaleFactor 2) со скрытыми #btnAdmin,#toasts,#hint,#scanAlert,#wp. Локально Android SDK недоступен (dl.google.com закрыт прокси).
+  Скриншоты снимает `node store/make_screenshots.js` (Playwright, viewport 960×540, deviceScaleFactor 2) со скрытыми #btnAdmin,#toasts,#hint,#scanAlert,#wp. Локально Android SDK недоступен (dl.google.com закрыт прокси).
 
 - Иконка и заставка: генератор `assets/icon/make_icon.py` → `icon.svg`/`foreground.svg`/`background.svg`
   (стог из ~3600 соломинок, стекающих от макушки, светотень по «пучкам», рваный край). PNG:
