@@ -18,7 +18,7 @@ export function rng(seed) {
   };
 }
 
-function strawTexture() {
+export function strawTexture() {
   // соломенная текстура 256×256: тёмные щели, слои стеблей разной толщины, блики
   const S = 256;
   const c = document.createElement('canvas');
@@ -137,6 +137,22 @@ export class Haystack {
     this.tuftT = 0;
     this.tuftRadius = 13;
 
+    // «сердцевина» стога: сплошная соломенная поверхность под пучками (карта высот по колонкам),
+    // чтобы в щелях между пучками была видна солома, а не пустота
+    const W = this.W, cellS = cell;
+    const cg = new THREE.PlaneGeometry((W - 1) * cellS, (W - 1) * cellS, W - 1, W - 1);
+    cg.rotateX(-Math.PI / 2);
+    const uv = cg.attributes.uv;
+    const cp = cg.attributes.position;
+    for (let i = 0; i < cp.count; i++) uv.setXY(i, cp.getX(i) * 0.35, cp.getZ(i) * 0.35);
+    const coreTex = strawTexture();
+    this.core = new THREE.Mesh(cg, new THREE.MeshLambertMaterial({ map: coreTex, color: 0xb89a55 }));
+    this.core.receiveShadow = true;
+    this.core.frustumCulled = false;
+    scene.add(this.core);
+    this.coreDirty = true;
+    this.coreT = 0;
+
     const M = max;
     this.x = new Float32Array(M);
     this.z = new Float32Array(M);
@@ -253,6 +269,7 @@ export class Haystack {
       c.cells.forEach((cid, l) => { this.y[cid] = this.levelY(l); this.vy[cid] = 0; this.remaining++; this.strawsLeft += this.straws[cid]; });
     }
     for (const c of this.colList) this.updateColumnVis(c);
+    this.coreDirty = true;
     this.dirtyM = this.dirtyC = true;
   }
 
@@ -332,6 +349,7 @@ export class Haystack {
 
   removeChunk(id) {
     if (!this.alive[id]) return;
+    this.coreDirty = true;
     this.strawsLeft -= this.straws[id];
     this.straws[id] = 0;
     this.alive[id] = 0;
@@ -439,6 +457,29 @@ export class Haystack {
     }
   }
 
+  // высоты сердцевины: чуть ниже центра верхнего пучка каждой колонки
+  updateCore() {
+    const pos = this.core.geometry.attributes.position;
+    const uv = this.core.geometry.attributes.uv;
+    const cs = STACK.cell * 0.35;
+    const N = this.N, W = this.W;
+    for (let iz = -N; iz <= N; iz++) {
+      for (let ix = -N; ix <= N; ix++) {
+        const c = this.colAt(ix, iz);
+        const n = c ? c.cells.length : 0;
+        // PlaneGeometry: строки идут от -z к +z после поворота
+        const vi = (iz + N) * W + (ix + N);
+        const y = n ? this.levelY(n - 1) - 0.08 : -0.12;
+        pos.setY(vi, y);
+        // UV зависит и от высоты — на крутых стенках текстура не растягивается
+        uv.setXY(vi, (ix + iz * 0.5) * cs, (iz * 0.5 + y / STACK.cell) * cs);
+      }
+    }
+    pos.needsUpdate = true;
+    uv.needsUpdate = true;
+    this.core.geometry.computeVertexNormals();
+  }
+
   setTuftMax(n) { this.tuftMax = Math.min(n, this.tufts.instanceMatrix.count); this.tufts.visible = n > 0; }
 
   // обновить соломинки вокруг точки (игрока)
@@ -483,6 +524,9 @@ export class Haystack {
       for (const c of touched) this.updateColumnVis(c);
     }
     this.updateFire(dt, time);
+    // сердцевина обновляется не чаще 4 раз в секунду
+    this.coreT -= dt;
+    if (this.coreDirty && this.coreT <= 0) { this.coreT = 0.25; this.coreDirty = false; this.updateCore(); }
     this.mesh.count = this.visCount;
     if (this.dirtyM) { this.mesh.instanceMatrix.needsUpdate = true; this.dirtyM = false; }
     if (this.dirtyC) { this.mesh.instanceColor.needsUpdate = true; this.dirtyC = false; }

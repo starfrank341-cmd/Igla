@@ -13,6 +13,54 @@ const _s = new THREE.Vector3(1, 1, 1);
 const _up = new THREE.Vector3(0, 1, 0);
 const key = (x, z) => x + ',' + z;
 
+// текстура тюка: прессованная солома + две бечёвки
+function baleTexture() {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#b8902e'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 700; i++) {
+    const x = Math.random() * S, y = Math.random() * S;
+    const len = 6 + Math.random() * 18;
+    const a = (Math.random() - 0.5) * 0.6; // прессованная солома лежит почти параллельно
+    g.strokeStyle = `hsl(${40 + Math.random() * 12}, ${55 + Math.random() * 30}%, ${40 + Math.random() * 40}%)`;
+    g.lineWidth = 0.8 + Math.random() * 1.6;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); g.stroke();
+  }
+  for (const bx of [S * 0.28, S * 0.72]) { // бечёвки
+    g.fillStyle = 'rgba(70,45,20,0.9)'; g.fillRect(bx - 3, 0, 6, S);
+    g.fillStyle = 'rgba(150,110,60,0.6)'; g.fillRect(bx - 1, 0, 1.5, S);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+// тюк: коробка + торчащие соломинки по бокам (одна геометрия)
+function baleGeometry() {
+  const box = new THREE.BoxGeometry(0.5, 0.32, 0.38);
+  box.translate(0, 0.16, 0);
+  const base = box.toNonIndexed();
+  const pos = Array.from(base.attributes.position.array);
+  const nrm = Array.from(base.attributes.normal.array);
+  const uv = Array.from(base.attributes.uv.array);
+  for (let i = 0; i < 26; i++) {
+    const sx = Math.random() < 0.5 ? -1 : 1;
+    const y = 0.04 + Math.random() * 0.24, z = (Math.random() - 0.5) * 0.34;
+    const x0 = sx * 0.24, x1 = sx * (0.29 + Math.random() * 0.07);
+    const dy = (Math.random() - 0.5) * 0.06, w = 0.01;
+    const quad = [[x0, y, z - w], [x0, y, z + w], [x1, y + dy, z], [x1, y + dy, z], [x0, y, z + w], [x0, y, z - w]];
+    for (const q of quad) { pos.push(...q); nrm.push(0, 1, 0); uv.push(0.3 + Math.random() * 0.4, Math.random()); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
 function beltTexture() {
   const c = document.createElement('canvas');
   c.width = 64; c.height = 64;
@@ -52,8 +100,7 @@ export class Buildings {
     this.convFrames.castShadow = this.convFrames.receiveShadow = this.convBelts.receiveShadow = true;
     scene.add(this.convFrames, this.convBelts);
 
-    const baleGeo = new THREE.BoxGeometry(0.42, 0.28, 0.38); baleGeo.translate(0, 0.14, 0);
-    this.items = new THREE.InstancedMesh(baleGeo, new THREE.MeshLambertMaterial({ color: 0xe8c45a }), MAX_ITEMS);
+    this.items = new THREE.InstancedMesh(baleGeometry(), new THREE.MeshLambertMaterial({ map: baleTexture(), side: THREE.DoubleSide }), MAX_ITEMS);
     this.items.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.items.count = 0;
     this.items.frustumCulled = false;

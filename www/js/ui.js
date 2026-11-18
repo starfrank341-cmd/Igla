@@ -235,7 +235,7 @@ export class UI {
       <label><input type="checkbox" data-set="vibro" ${state.settings.vibro ? 'checked' : ''}> Вибрация</label>
       <label>Графика: <select data-set="quality">${Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${state.settings.quality === k ? 'selected' : ''}>${q.name}</option>`).join('')}</select></label>
     </div>
-    <p class="cd2">Высокая — тени и сглаживание. Если игра тормозит, выбери «Среднюю» или «Низкую». Сглаживание меняется после перезапуска.</p>`;
+    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — тени и сглаживание. Если игра тормозит, выбери «Среднюю» или «Низкую». Сглаживание меняется после перезапуска.</p>`;
     return h;
   }
 
@@ -295,7 +295,13 @@ export class UI {
       <label class="row">Скорость игры:
         <select data-set="adm:timeScale">${[1, 2, 3, 5].map(v => `<option value="${v}" ${a.timeScale == v ? 'selected' : ''}>x${v}</option>`).join('')}</select>
       </label>
-      <div class="row">Создать иглу:
+      <div class="row">Спрятать в стог (случайно):
+        ${RARITIES.map(r => `<button class="chip" style="border-color:${r.color};color:${r.color}" data-act="adm:hide:${r.id}">${r.name}</button>`).join('')}
+      </div>
+      <div class="row">Спрятать под прицел:
+        ${RARITIES.map(r => `<button class="chip" style="border-color:${r.color};color:${r.color}" data-act="adm:hideAim:${r.id}">${r.name}</button>`).join('')}
+      </div>
+      <div class="row">Дать в инвентарь:
         ${RARITIES.map(r => `<button class="chip" style="border-color:${r.color};color:${r.color}" data-act="adm:give:${r.id}">${r.name}</button>`).join('')}
       </div>
       <div class="adm-list"><b>Спрятанные иглы (${hidden.length}):</b>

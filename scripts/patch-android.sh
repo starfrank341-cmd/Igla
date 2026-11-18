@@ -1,11 +1,43 @@
 #!/usr/bin/env bash
 # Настройки Android-проекта после `npx cap add android`:
-# горизонтальная ориентация и полноэкранный режим без строки состояния.
+#  - горизонтальная ориентация и полноэкранный режим;
+#  - постоянная подпись (keystore/igla.keystore) и растущий versionCode,
+#    чтобы новый APK ставился ПОВЕРХ старого без удаления (сохранение не теряется).
 set -euo pipefail
 MAN=android/app/src/main/AndroidManifest.xml
 STY=android/app/src/main/res/values/styles.xml
+GRADLE=android/app/build.gradle
+VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
+VERSION_NAME="0.4.${VERSION_CODE}"
+
 grep -q 'screenOrientation' "$MAN" || \
   sed -i 's#android:name=".MainActivity"#android:name=".MainActivity"\n            android:screenOrientation="sensorLandscape"#' "$MAN"
 grep -q 'windowFullscreen' "$STY" || \
   sed -i 's#<item name="windowNoTitle">true</item>#<item name="windowNoTitle">true</item>\n        <item name="android:windowFullscreen">true</item>#' "$STY"
-echo "Android: ориентация и полноэкранный режим настроены"
+
+python3 - "$GRADLE" "$VERSION_CODE" "$VERSION_NAME" <<'PY'
+import re, sys
+path, code, name = sys.argv[1:4]
+s = open(path).read()
+s = re.sub(r'versionCode \d+', f'versionCode {code}', s)
+s = re.sub(r'versionName "[^"]*"', f'versionName "{name}"', s)
+if 'signingConfigs' not in s:
+    s = s.replace('    buildTypes {', '''    signingConfigs {
+        igla {
+            storeFile file('../../keystore/igla.keystore')
+            storePassword 'iglaigla'
+            keyAlias 'igla'
+            keyPassword 'iglaigla'
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.igla
+        }''', 1)
+    s = s.replace("            minifyEnabled false\n", "            minifyEnabled false\n            signingConfig signingConfigs.igla\n", 1)
+open(path, 'w').write(s)
+PY
+
+# версия игры видна в настройках
+echo "window.GAME_BUILD = '${VERSION_NAME}';" > www/version.js
+echo "Android: ориентация, полный экран, подпись и версия ${VERSION_NAME} (${VERSION_CODE}) настроены"

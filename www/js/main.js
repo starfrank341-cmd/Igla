@@ -127,7 +127,7 @@ const game = {
     const a = Math.atan2(this.build.z, this.build.x); // по умолчанию — от стога
     this.build.dir = ((Math.round(a / (Math.PI / 2)) % 4) + 4) % 4;
     state.tool = 'hand';
-    ui.toast(type === 'demolish' ? '🧨 Нажми на постройку, чтобы снести её' : '🏗️ Нажми на землю — выбрать место, ещё раз туда же или ✔ — построить. ⟳ — повернуть', 'info');
+    ui.toast(type === 'demolish' ? '🧨 Наведи прицел на постройку и нажми на экран' : '🏗️ Наведи прицел на место и нажми на экран (или ✔). ⟳ — повернуть', 'info');
   },
   buildRotate() { if (this.build) { this.build.dir = (this.build.dir + 1) & 3; sfx.pick(); } },
   buildCancel() { this.build = null; buildings.setGhost(null); },
@@ -140,8 +140,7 @@ const game = {
     state.money -= price;
     buildings.place(b.type, b.x, b.z, b.dir);
     sfx.build();
-    if (b.type === 'conveyor') { b.x += DIRS[b.dir][0]; b.z += DIRS[b.dir][1]; } // следующий — по ходу ленты
-    else { ui.toast(`Построено: ${BUILDINGS[b.type].icon} ${BUILDINGS[b.type].name}`, 'good'); this.buildCancel(); }
+    if (b.type !== 'conveyor') { ui.toast(`Построено: ${BUILDINGS[b.type].icon} ${BUILDINGS[b.type].name}`, 'good'); this.buildCancel(); }
     this.save();
   },
 
@@ -149,32 +148,19 @@ const game = {
   currentHint() {
     if (this.build || stack.fire) return null;
     if (state.hasLighter) return '🔥 Зажигалка готова! Нажми здесь, затем на стог';
-    if (state.carried.length) return `🫕 Игл при себе: ${state.carried.length}. Нажми — отнесём в котёл`;
-    if (state.basket >= up('basket')) return '🧺 Корзина полна! Нажми — отнесём в скупку';
+    if (state.carried.length) return `🫕 Игл при себе: ${state.carried.length} — отнеси в котёл (метка на экране)`;
+    if (state.basket >= up('basket')) return '🧺 Корзина полна — неси в скупку или на конвейер (метка)';
     return null;
   },
   hintAction() {
     if (state.hasLighter) { this.toolPressed('lighter'); return; }
-    if (state.carried.length) {
-      const c = buildings.list.find(b => b.type === 'cauldron');
-      if (c) walkToBuilding(c);
-      return;
-    }
-    if (state.basket > 0) {
-      let best = null, bd = Infinity;
-      for (const b of buildings.list) {
-        if (b.type !== 'seller' && b.type !== 'conveyor') continue;
-        const d = Math.hypot(b.cx - player.pos.x, b.cz - player.pos.z);
-        if (d < bd) { bd = d; best = b; }
-      }
-      if (best) walkToBuilding(best);
-    }
+    ui.toast('Иди к метке на экране джойстиком 🕹️', 'info');
   },
 
   goToGroundNeedle() {
     let best = null, bd = Infinity;
     for (const n of needles.list) if (n.state === 'ground') { const d = player.distTo(n.pos); if (d < bd) { bd = d; best = n; } }
-    if (best) walkToNeedle(best);
+    if (best) { this.wpNeedle = best; ui.toast('🪡 Метка поставлена — иди к игле', 'info'); }
   },
 
   newStack() {
@@ -218,6 +204,22 @@ const game = {
       }
       case 'cd': this.cooldowns = {}; break;
       case 'give': addNeedle({ r: +arg, q: rollQuality(state.upgrades.luck) }); break;
+      case 'hide': case 'hideAim': {
+        // спрятать иглу внутри стога: случайно или в пучок под прицелом (глубже на 2 слоя)
+        let id = -1;
+        if (cmd === 'hideAim') {
+          const h = stack.raycast(aimRay());
+          if (h) {
+            const c = stack.colList[stack.col[h.id]];
+            const l = c.cells.indexOf(h.id);
+            id = c.cells[Math.max(0, l - 2)];
+          }
+        } else id = needles.pickHiddenChunk();
+        const n = needles.hide(+arg, rollQuality(state.upgrades.luck), id);
+        if (n) { state.stackNeedles++; ui.toast(`🪡 ${RARITIES[n.r].name} игла спрятана в стог`, 'info'); }
+        else ui.toast('Не получилось: наведи прицел на стог', 'warn');
+        break;
+      }
       case 'reset':
         if (!confirm('Сбросить весь прогресс?')) return;
         resetState();
@@ -308,28 +310,30 @@ stack.onBurnedOut = () => {
 };
 
 // ---------- нажатия ----------
-function walkToBuilding(b) {
-  player.walkTo(b.cx, b.cz, b.size / 2 + 1.6, () => interactBuilding(b));
-}
-
-function walkToNeedle(n) {
-  player.walkTo(n.pos.x, n.pos.z, 1.2, () => { if (n.state === 'ground') needles.collect(n, player.hand); });
-}
-
 function nearBuilding(b) { return Math.hypot(b.cx - player.pos.x, b.cz - player.pos.z) <= b.size / 2 + 2.2; }
 
-controls.onTap = (x, y) => {
-  sfx.unlock();
-  ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+// луч из центра экрана (белая точка-прицел)
+function aimRay() {
+  ndc.set(0, 0);
   raycaster.setFromCamera(ndc, camera);
-  const ray = raycaster.ray;
+  return raycaster.ray;
+}
 
+function tooFar(d) {
+  sfx.error();
+  ui.toast(`Слишком далеко (${d.toFixed(1)} м) — подойди ближе джойстиком`, 'info');
+}
+
+// нажатие в любом месте экрана — действие в точке прицела
+controls.onTap = () => {
+  sfx.unlock();
+  const ray = aimRay();
   if (game.build) return tapBuild(ray);
 
-  const n = needles.pickScreen(x, y, camera, innerWidth, innerHeight);
+  const n = needles.pickScreen(innerWidth / 2, innerHeight / 2, camera, innerWidth, innerHeight, 70);
   if (n) {
-    if (player.dist3(n.mesh.position) <= 6) needles.collect(n, player.hand);
-    else walkToNeedle(n);
+    const d = player.dist3(n.mesh.position);
+    if (d <= 6) needles.collect(n, player.hand); else tooFar(d);
     return;
   }
 
@@ -337,24 +341,83 @@ controls.onTap = (x, y) => {
   const bh = buildings.raycast(ray);
   const hayT = hay ? hay.t : Infinity;
   if (bh && bh.t < hayT) {
-    if (nearBuilding(bh.b)) interactBuilding(bh.b); else walkToBuilding(bh.b);
+    if (nearBuilding(bh.b)) interactBuilding(bh.b); else tooFar(Math.hypot(bh.b.cx - player.pos.x, bh.b.cz - player.pos.z));
     return;
   }
-
   if (hay) {
     const point = ray.at(hay.t, new THREE.Vector3());
-    const act = () => useToolOnHay(hay.id, point);
-    if (state.tool === 'lighter' || state.tool === 'magnet') {
-      if (player.dist3(point) <= 9) act(); else player.walkTo(point.x, point.z, 7, act);
-    } else if (player.dist3(point) <= PLAYER.reach) act();
-    else player.walkTo(point.x, point.z, PLAYER.reach * 0.6, () => { if (stack.alive[hay.id]) act(); });
-    return;
-  }
-  if (ray.intersectPlane(groundPlane, tmpV)) {
-    player.walkTo(tmpV.x, tmpV.z, 0.15);
-    fx.ring(tmpV.clone(), 0.4, 0xffffff);
+    const lim = state.tool === 'lighter' || state.tool === 'magnet' ? 9 : PLAYER.reach;
+    const d = player.dist3(point);
+    if (d <= lim) useToolOnHay(hay.id, point); else tooFar(d);
   }
 };
+
+// подсветка прицела: что под ним и можно ли дотянуться
+const crossEl = document.getElementById('cross');
+let aimT = 0, aimState = '';
+function updateAim(dt) {
+  aimT -= dt;
+  if (aimT > 0) return;
+  aimT = 0.1;
+  let st = '';
+  if (!game.build) {
+    const ray = aimRay();
+    const hay = stack.raycast(ray);
+    const bh = buildings.raycast(ray);
+    const hayT = hay ? hay.t : Infinity;
+    const n = needles.pickScreen(innerWidth / 2, innerHeight / 2, camera, innerWidth, innerHeight, 70);
+    if (n) st = player.dist3(n.mesh.position) <= 6 ? 'needle' : 'far';
+    else if (bh && bh.t < hayT) st = nearBuilding(bh.b) ? 'bld' : 'far';
+    else if (hay) {
+      const lim = state.tool === 'lighter' || state.tool === 'magnet' ? 9 : PLAYER.reach;
+      st = player.dist3(ray.at(hay.t, tmpV)) <= lim ? 'hay' : 'far';
+    }
+  } else st = 'build';
+  if (st !== aimState) { aimState = st; crossEl.className = st; }
+}
+
+// метка цели (котёл / скупка / игла) с расстоянием и стрелкой, если цель за экраном
+const wpEl = document.getElementById('wp');
+const wpText = wpEl.querySelector('.wt');
+const wpArrow = wpEl.querySelector('.arr');
+const wpPos = new THREE.Vector3();
+function waypointTarget() {
+  if (game.build) return null;
+  if (game.wpNeedle && game.wpNeedle.state === 'ground') return { p: wpPos.copy(game.wpNeedle.pos), label: '🪡 Игла' };
+  game.wpNeedle = null;
+  if (state.carried.length) {
+    const c = buildings.list.find(b => b.type === 'cauldron');
+    if (c) return { p: wpPos.set(c.cx, 1.4, c.cz), label: '🫕 Котёл' };
+  }
+  if (state.basket >= up('basket')) {
+    let best = null, bd = Infinity;
+    for (const b of buildings.list) {
+      if (b.type !== 'seller' && b.type !== 'conveyor') continue;
+      const d = Math.hypot(b.cx - player.pos.x, b.cz - player.pos.z);
+      if (d < bd) { bd = d; best = b; }
+    }
+    if (best) return { p: wpPos.set(best.cx, best.type === 'seller' ? 2.2 : 0.8, best.cz), label: best.type === 'seller' ? '🏚️ Скупка' : '➡️ Конвейер' };
+  }
+  return null;
+}
+function updateWaypoint() {
+  const t = waypointTarget();
+  const d = t ? Math.hypot(t.p.x - player.pos.x, t.p.z - player.pos.z) : 0;
+  if (!t || d < 2.2) { wpEl.classList.add('hidden'); return; }
+  wpEl.classList.remove('hidden');
+  tmpV.copy(t.p).project(camera);
+  let x = tmpV.x, y = tmpV.y;
+  const behind = tmpV.z > 1;
+  if (behind) { x = -x; y = -y; }
+  const off = behind || Math.abs(x) > 0.88 || Math.abs(y) > 0.8;
+  if (off) { const k = Math.max(Math.abs(x) / 0.88, Math.abs(y) / 0.8, 1e-3); x /= k; y /= k; }
+  wpEl.style.left = ((x * 0.5 + 0.5) * innerWidth) + 'px';
+  wpEl.style.top = ((-y * 0.5 + 0.5) * innerHeight) + 'px';
+  wpArrow.style.display = off ? 'inline-block' : 'none';
+  if (off) wpArrow.style.transform = `rotate(${Math.atan2(-y, x)}rad)`;
+  const txt = `${t.label} · ${d.toFixed(0)} м`;
+  if (wpText.textContent !== txt) wpText.textContent = txt;
+}
 
 function useToolOnHay(id, point) {
   switch (state.tool) {
@@ -474,11 +537,19 @@ function tapBuild(ray) {
     game.save();
     return;
   }
+  game.buildConfirm(); // призрак всегда стоит там, куда смотрит прицел
+}
+
+// призрак постройки следует за прицелом
+function aimBuild() {
+  const b = game.build;
+  if (!b || b.type === 'demolish') return;
+  const ray = aimRay();
   if (!ray.intersectPlane(groundPlane, tmpV)) return;
+  if (tmpV.distanceTo(player.pos) > 25) return;
   const s = BUILDINGS[b.type].size;
-  const nx = Math.round(tmpV.x - (s - 1) / 2), nz = Math.round(tmpV.z - (s - 1) / 2);
-  if (nx === b.x && nz === b.z) game.buildConfirm(); // повторное нажатие на то же место — построить
-  else { b.x = nx; b.z = nz; }
+  b.x = Math.round(tmpV.x - (s - 1) / 2);
+  b.z = Math.round(tmpV.z - (s - 1) / 2);
 }
 
 // ---------- эффекты ----------
@@ -645,6 +716,9 @@ function frame() {
   fx.update(dt);
   straws.update(dt);
 
+  aimBuild();
+  updateAim(rawDt);
+  updateWaypoint();
   if (game.build && game.build.type !== 'demolish') buildings.setGhost(game.build.type, game.build.x, game.build.z, game.build.dir, buildings.canPlace(game.build.type, game.build.x, game.build.z));
   else buildings.setGhost(null);
 

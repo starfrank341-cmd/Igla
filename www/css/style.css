@@ -243,3 +243,20 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 .pill.money { font-size: 14px; }
 #hint { top: calc(env(safe-area-inset-top, 0px) + 48px); }
 .bottom { left: 0; right: 0; transform: none; }
+
+/* ---------- v4: прицел и метка цели ---------- */
+#cross { transition: width .12s, height .12s, margin .12s, background .12s, border-color .12s; border: 2px solid transparent; }
+#cross.hay, #cross.bld, #cross.needle, #cross.far, #cross.build {
+  width: 22px; height: 22px; margin: -11px 0 0 -11px; background: rgba(255,255,255,.15); box-shadow: 0 0 0 1px rgba(0,0,0,.4);
+}
+#cross.hay { border-color: #ffe14d; }
+#cross.bld { border-color: #6ee26e; }
+#cross.needle { border-color: #ff6bf0; }
+#cross.far { border-color: rgba(255,90,90,.85); width: 12px; height: 12px; margin: -6px 0 0 -6px; }
+#cross.build { border-color: #fff; border-radius: 3px; }
+#wp {
+  position: absolute; transform: translate(-50%, -50%); pointer-events: none !important;
+  background: rgba(20,30,40,.75); color: #fff; padding: 4px 9px; border-radius: 10px; font-size: 13px; font-weight: 800;
+  white-space: nowrap; border: 2px solid #ffb43a; display: flex; align-items: center; gap: 5px;
+}
+#wp .arr { color: #ffb43a; font-size: 15px; }

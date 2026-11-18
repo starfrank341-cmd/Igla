@@ -100,21 +100,37 @@ export class Needles {
   }
 
   // разложить иглы по стогу (в основном внутри, а не на поверхности)
-  spawnForStack(count, luck, level) {
+  // случайный пучок внутри стога (не на поверхности), в который ещё не спрятана игла
+  pickHiddenChunk(used = new Set()) {
     const s = this.stack;
-    const used = new Set();
-    let tries = 0;
-    while (used.size < count && tries < 20000) {
-      tries++;
+    for (const n of this.list) if (n.state === 'hidden') used.add(n.chunk);
+    for (let tries = 0; tries < 20000; tries++) {
       const c = s.colList[(Math.random() * s.colList.length) | 0];
       if (c.cells.length < 2) continue;
-      const l = Math.floor(Math.random() * (c.cells.length - 1));
-      const id = c.cells[l];
-      if (used.has(id) || s.slot[id] >= 0 && Math.random() < 0.85) continue; // избегаем видимых
+      const id = c.cells[Math.floor(Math.random() * (c.cells.length - 1))];
+      if (used.has(id) || (s.slot[id] >= 0 && Math.random() < 0.85)) continue; // избегаем видимых
+      return id;
+    }
+    return -1;
+  }
+
+  // спрятать иглу в конкретный пучок
+  hide(r, q, chunk) {
+    if (chunk < 0 || !this.stack.alive[chunk]) return null;
+    return this.add(r, q, chunk);
+  }
+
+  spawnForStack(count, luck, level) {
+    const used = new Set();
+    let n = 0;
+    while (n < count) {
+      const id = this.pickHiddenChunk(used);
+      if (id < 0) break;
       used.add(id);
       this.add(rollRarity(luck, level), rollQuality(luck), id);
+      n++;
     }
-    return used.size;
+    return n;
   }
 
   applyVisibility(n) {
