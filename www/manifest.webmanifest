@@ -3,7 +3,7 @@
   "short_name": "Игла",
   "start_url": "./index.html",
   "display": "fullscreen",
-  "orientation": "any",
+  "orientation": "landscape",
   "background_color": "#9fd4f2",
   "theme_color": "#9fd4f2",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]

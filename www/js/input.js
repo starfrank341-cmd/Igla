@@ -1,41 +1,40 @@
-// Управление: джойстик (левая нижняя часть экрана), поворот камеры — свайп, зум — двумя пальцами,
-// короткое нажатие — действие. На ПК: WASD/стрелки + мышь + колесо.
+// Управление от первого лица: джойстик (левая нижняя часть экрана) — ходьба,
+// свайп по остальной части экрана — обзор, короткое нажатие — действие.
+// На ПК: WASD/стрелки, перетаскивание мышью — обзор, пробел — прыжок.
 import * as THREE from '../vendor/three.module.min.js';
+
+const _dir = new THREE.Vector3();
 
 export class Controls {
   constructor(camera, dom, joyEl, knobEl) {
     this.camera = camera;
     this.dom = dom;
     this.joyEl = joyEl; this.knobEl = knobEl;
-    this.target = new THREE.Vector3();
-    this.yaw = 0.6;
-    this.pitch = 0.55;
-    this.dist = 9;
-    this.minDist = 3.5; this.maxDist = 24;
+    this.yaw = Math.PI;   // направление взгляда в плоскости XZ
+    this.pitch = 0.1;     // вверх/вниз
+    this.sens = 0.0055;
     this.move = { x: 0, y: 0 };
     this.keys = new Set();
     this.joyId = null; this.joyBase = { x: 0, y: 0 };
-    this.cams = new Map(); // пальцы камеры
-    this.pinch = null;
+    this.looks = new Map();
     this.onTap = null;
-    this.enabled = true;
+    this.onJump = null;
 
     dom.addEventListener('pointerdown', e => this.down(e));
     addEventListener('pointermove', e => this.pmove(e));
     addEventListener('pointerup', e => this.up(e));
     addEventListener('pointercancel', e => this.up(e, true));
-    dom.addEventListener('wheel', e => { e.preventDefault(); this.zoom(e.deltaY > 0 ? 1.1 : 0.9); }, { passive: false });
     dom.addEventListener('contextmenu', e => e.preventDefault());
-    addEventListener('keydown', e => { if (!e.target.closest('input,select')) this.keys.add(e.code); });
+    addEventListener('keydown', e => {
+      if (e.target.closest && e.target.closest('input,select')) return;
+      this.keys.add(e.code);
+      if (e.code === 'Space') this.onJump && this.onJump();
+    });
     addEventListener('keyup', e => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
   }
 
-  zoom(k) { this.dist = THREE.MathUtils.clamp(this.dist * k, this.minDist, this.maxDist); }
-
-  isJoyZone(x, y) {
-    return x < innerWidth * 0.45 && y > innerHeight * 0.4; // кнопки панели перехватывают нажатия сами
-  }
+  isJoyZone(x, y) { return x < innerWidth * 0.45 && y > innerHeight * 0.4; }
 
   down(e) {
     if (this.joyId === null && e.pointerType !== 'mouse' && this.isJoyZone(e.clientX, e.clientY)) {
@@ -47,12 +46,7 @@ export class Controls {
       this.knobEl.style.transform = 'translate(-50%,-50%)';
       return;
     }
-    this.cams.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, t: performance.now() });
-    if (this.cams.size === 2) {
-      const [a, b] = [...this.cams.values()];
-      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), dist: this.dist };
-      for (const p of this.cams.values()) p.moved = 999;
-    }
+    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, t: performance.now() });
   }
 
   pmove(e) {
@@ -65,20 +59,14 @@ export class Controls {
       this.knobEl.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
       return;
     }
-    const p = this.cams.get(e.pointerId);
+    const p = this.looks.get(e.pointerId);
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
-    if (this.cams.size === 1) {
-      p.moved += Math.abs(dx) + Math.abs(dy);
-      if (p.moved > 10) {
-        this.yaw -= dx * 0.007;
-        this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.005, 0.08, 1.4);
-      }
-    } else if (this.cams.size === 2 && this.pinch) {
-      const [a, b] = [...this.cams.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      this.dist = THREE.MathUtils.clamp(this.pinch.dist * this.pinch.d / Math.max(10, d), this.minDist, this.maxDist);
+    p.moved += Math.abs(dx) + Math.abs(dy);
+    if (p.moved > 8) {
+      this.yaw += dx * this.sens;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * this.sens, -1.45, 1.45);
     }
   }
 
@@ -89,16 +77,14 @@ export class Controls {
       this.joyEl.classList.remove('on');
       return;
     }
-    const p = this.cams.get(e.pointerId);
+    const p = this.looks.get(e.pointerId);
     if (!p) return;
-    this.cams.delete(e.pointerId);
-    if (this.cams.size < 2) this.pinch = null;
-    if (!cancel && p.moved <= 10 && performance.now() - p.t < 500 && e.target === this.dom) {
+    this.looks.delete(e.pointerId);
+    if (!cancel && p.moved <= 8 && performance.now() - p.t < 450 && e.target === this.dom) {
       this.onTap && this.onTap(e.clientX, e.clientY);
     }
   }
 
-  // итоговый вектор движения (джойстик или клавиатура)
   input() {
     if (this.joyId !== null) return this.move;
     let x = 0, y = 0;
@@ -110,18 +96,15 @@ export class Controls {
     return { x, y };
   }
 
-  update(dt, focus, stack) {
-    this.target.lerp(focus, Math.min(1, dt * 8));
-    const c = this.camera;
+  forward(out = _dir) {
     const cp = Math.cos(this.pitch);
-    c.position.set(
-      this.target.x + Math.cos(this.yaw) * cp * this.dist,
-      this.target.y + Math.sin(this.pitch) * this.dist,
-      this.target.z + Math.sin(this.yaw) * cp * this.dist,
-    );
-    // камера не проваливается в стог и землю
-    const h = Math.max(stack.heightAt(c.position.x, c.position.z) + 0.6, 0.4);
-    if (c.position.y < h) c.position.y = h;
-    c.lookAt(this.target);
+    return out.set(Math.cos(this.yaw) * cp, Math.sin(this.pitch), Math.sin(this.yaw) * cp);
+  }
+
+  // камера в глазах игрока
+  update(eye) {
+    const c = this.camera;
+    c.position.copy(eye);
+    c.lookAt(_dir.copy(eye).add(this.forward(new THREE.Vector3())));
   }
 }

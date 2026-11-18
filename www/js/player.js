@@ -47,6 +47,8 @@ export class Player {
     g.add(this.body);
     scene.add(g);
     this.group = g;
+    this.body.visible = false;   // вид от первого лица: тело не рисуем
+    sh.visible = false;
     this.hand = new THREE.Object3D(); // точка, куда летят соломинки и иглы
     this.hand.position.set(0.2, 1.1, 0);
     g.add(this.hand);
@@ -61,11 +63,13 @@ export class Player {
     this.onGround = true;
   }
 
+  jump() { if (this.onGround) { this.vy = 7.5; this.pos.y += 0.05; this.onGround = false; } }
+
   walkTo(x, z, dist, cb) { this.moveTarget = { x, z, dist, cb }; }
   cancelWalk() { this.moveTarget = null; }
 
   distTo(p) { return Math.hypot(p.x - this.pos.x, p.z - this.pos.z); }
-  dist3(p) { return _v.set(this.pos.x, this.pos.y + 1, this.pos.z).distanceTo(p); }
+  dist3(p) { return _v.set(this.pos.x, this.pos.y + PLAYER.eye - 0.3, this.pos.z).distanceTo(p); }
 
   grab() { this.grabT = 0.25; }
 
@@ -73,8 +77,8 @@ export class Player {
     let mx = 0, mz = 0;
     if (input.x || input.y) {
       this.moveTarget = null;
-      // джойстик относительно камеры
-      const fx = -Math.cos(camYaw), fz = -Math.sin(camYaw); // вперёд
+      // джойстик относительно направления взгляда
+      const fx = Math.cos(camYaw), fz = Math.sin(camYaw); // вперёд
       const rx = -fz, rz = fx;                               // вправо
       mx = fx * -input.y + rx * input.x;
       mz = fz * -input.y + rz * input.x;
@@ -99,7 +103,7 @@ export class Player {
     }
     // гравитация / стояние на стоге
     const gh = stack.heightAt(this.pos.x, this.pos.z);
-    if (this.pos.y > gh + 0.01) {
+    if (this.pos.y > gh + 0.01 || this.vy > 0) {
       this.vy -= 22 * dt;
       this.pos.y += this.vy * dt;
       if (this.pos.y <= gh) { this.pos.y = gh; this.vy = 0; }
@@ -125,11 +129,12 @@ export class Player {
     this.hay.scale.setScalar(0.2 + 0.8 * basketFill);
     this.hay.visible = basketFill > 0;
     this.shadow.position.set(this.pos.x, stack.heightAt(this.pos.x, this.pos.z) + 0.02, this.pos.z);
+    this.moving = moving;
   }
 
   tryMove(dx, dz, stack) {
     const nx = this.pos.x + dx, nz = this.pos.z + dz;
-    if (Math.hypot(nx, nz) > 45) return false;
+    if (Math.hypot(nx, nz) > PLAYER.world) return false;
     const h = stack.heightAt(nx + Math.sign(dx) * PLAYER.radius * 0.5, nz + Math.sign(dz) * PLAYER.radius * 0.5);
     if (h - this.pos.y > PLAYER.stepUp) return false;
     this.pos.x = nx; this.pos.z = nz;

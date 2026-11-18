@@ -17,16 +17,16 @@ export const MACHINE_NAME = 'Сеноед-3000';
 // Стог
 export const STACK = {
   cell: 0.5,          // шаг сетки колонок (м)
-  radius: 10,         // радиус основания (м)
-  layers: 24,         // слоёв в центре
+  radius: 20,         // радиус основания (м)
+  layers: 48,         // слоёв в центре (~19 м)
   layerH: 0.4,
   straws: 10,         // соломинок в одном пучке
   chunkSize: 0.37,
 };
-export const needlesForLevel = lvl => Math.min(30, 5 + lvl * 2);
+export const needlesForLevel = lvl => Math.min(40, 8 + lvl * 2);
 
 // Игрок
-export const PLAYER = { reach: 3.6, stepUp: 1.05, radius: 0.3 };
+export const PLAYER = { reach: 3.8, stepUp: 1.05, radius: 0.3, eye: 1.62, world: 68 };
 
 // Инструменты (нижняя панель)
 export const TOOLS = {

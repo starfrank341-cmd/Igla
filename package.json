@@ -5,7 +5,7 @@
   "description": "Игла в стоге — 3D-игра для Android",
   "scripts": {
     "serve": "cd www && python3 -m http.server 8765",
-    "android:add": "cap add android",
+    "android:add": "cap add android && bash scripts/patch-android.sh",
     "android:sync": "cap sync android",
     "android:build": "cap sync android && cd android && ./gradlew assembleDebug"
   },

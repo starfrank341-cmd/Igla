@@ -227,7 +227,6 @@ export class Needles {
         n.t += dt * 2.2;
         const k = Math.min(1, n.t);
         n.target.getWorldPosition(_proj);
-        _proj.y += 1.2;
         n.mesh.position.lerpVectors(n.from, _proj, k * k);
         n.mesh.position.y += Math.sin(k * Math.PI) * 1.2;
         n.mesh.scale.setScalar(1 + Math.sin(k * Math.PI) * 0.8);

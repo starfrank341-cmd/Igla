@@ -19,22 +19,63 @@ export function rng(seed) {
 }
 
 function strawTexture() {
+  // соломенная текстура 256×256: тёмные щели, слои стеблей разной толщины, блики
+  const S = 256;
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
+  c.width = c.height = S;
   const g = c.getContext('2d');
-  g.fillStyle = '#d9b04a'; g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 260; i++) {
-    const x = Math.random() * 128, y = Math.random() * 128;
-    const a = -0.5 + Math.random() + (Math.random() < 0.3 ? 1.4 : 0);
-    const len = 20 + Math.random() * 50;
-    g.strokeStyle = `hsl(${42 + Math.random() * 10}, ${55 + Math.random() * 30}%, ${45 + Math.random() * 35}%)`;
-    g.lineWidth = 1 + Math.random() * 2;
-    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); g.stroke();
-  }
+  g.fillStyle = '#8a6a22'; g.fillRect(0, 0, S, S);
+  const stroke = (n, wMin, wMax, lMin, lMax, light) => {
+    for (let i = 0; i < n; i++) {
+      const x = Math.random() * S, y = Math.random() * S;
+      const a = -0.6 + Math.random() * 1.2 + (Math.random() < 0.35 ? 1.5 : 0);
+      const len = lMin + Math.random() * (lMax - lMin);
+      const dx = Math.cos(a) * len, dy = Math.sin(a) * len;
+      g.lineCap = 'round';
+      g.lineWidth = wMin + Math.random() * (wMax - wMin);
+      g.strokeStyle = `hsl(${40 + Math.random() * 12}, ${55 + Math.random() * 35}%, ${light[0] + Math.random() * light[1]}%)`;
+      for (const ox of [0, S, -S]) for (const oy of [0, S, -S]) { // бесшовная плитка
+        g.beginPath(); g.moveTo(x + ox, y + oy); g.quadraticCurveTo(x + ox + dx * 0.5 + (Math.random() - 0.5) * 6, y + oy + dy * 0.5, x + ox + dx, y + oy + dy); g.stroke();
+      }
+    }
+  };
+  stroke(500, 2, 4, 40, 110, [34, 18]);   // глубокий слой
+  stroke(700, 1.5, 3, 30, 90, [50, 22]);  // средний
+  stroke(350, 1, 2, 20, 70, [68, 22]);    // светлые стебли сверху
+  g.globalAlpha = 0.5;
+  stroke(160, 0.6, 1, 15, 50, [86, 10]);  // блики
+  g.globalAlpha = 1;
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
   return t;
+}
+
+// "пучок" торчащих соломинок: тонкие двусторонние полоски в разные стороны
+function tuftGeometry(n = 22) {
+  const pos = [], col = [], c = new THREE.Color();
+  const v = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < n; i++) {
+    // направление: в основном наружу и вверх
+    v.set(Math.random() * 2 - 1, Math.random() * 1.4 - 0.3, Math.random() * 2 - 1).normalize();
+    const r0 = 0.12 + Math.random() * 0.12, len = 0.3 + Math.random() * 0.35, w = 0.012 + Math.random() * 0.012;
+    side.crossVectors(v, Math.abs(v.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : up).normalize().multiplyScalar(w);
+    const bend = (Math.random() - 0.5) * 0.12;
+    const a = v.clone().multiplyScalar(r0), b = v.clone().multiplyScalar(r0 + len); b.y += bend - 0.04;
+    const p = [a.clone().add(side), a.clone().sub(side), b.clone().add(side.clone().multiplyScalar(0.3)), b.clone().sub(side.clone().multiplyScalar(0.3))];
+    for (const k of [0, 1, 2, 2, 1, 3]) pos.push(p[k].x, p[k].y, p[k].z);
+    c.setHSL(0.11 + Math.random() * 0.04, 0.55 + Math.random() * 0.3, 0.45 + Math.random() * 0.3);
+    for (let k = 0; k < 6; k++) col.push(c.r * (k === 2 || k === 3 || k === 5 ? 1.15 : 0.8), c.g * (k === 2 || k === 3 || k === 5 ? 1.15 : 0.8), c.b * 0.8);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  // нормали вверх — соломинки равномерно освещены небом и не темнеют снизу
+  const nrm = new Float32Array(pos.length);
+  for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1;
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  return geo;
 }
 
 function fireTexture() {
@@ -71,17 +112,30 @@ export class Haystack {
       if (d <= R) max += this.heightFor(d);
     }
     this.MAX = max;
-    this.MAXVIS = Math.min(max, 9000);
+    this.MAXVIS = Math.min(max, 18000);
 
     const geo = new THREE.IcosahedronGeometry(STACK.chunkSize, 0);
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: strawTexture() });
+    this.material = mat;
     this.mesh = new THREE.InstancedMesh(geo, mat, this.MAXVIS);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.setColorAt(0, _c.set(1, 1, 1));
     this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.count = 0;
     scene.add(this.mesh);
+
+    // торчащие соломинки — только на пучках рядом с игроком (детализация вблизи)
+    this.tuftMax = 2400;
+    this.tufts = new THREE.InstancedMesh(tuftGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.tuftMax);
+    this.tufts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.tufts.frustumCulled = false;
+    this.tufts.receiveShadow = true;
+    this.tufts.count = 0;
+    scene.add(this.tufts);
+    this.tuftT = 0;
+    this.tuftRadius = 13;
 
     const M = max;
     this.x = new Float32Array(M);
@@ -111,7 +165,7 @@ export class Haystack {
     // огонь
     this.burning = new Set();
     this.fire = null; // {x,y,z,r,t}
-    const FIRE_MAX = 500;
+    const FIRE_MAX = 1400;
     this.firePos = new Float32Array(FIRE_MAX * 3);
     const fg = new THREE.BufferGeometry();
     fg.setAttribute('position', new THREE.BufferAttribute(this.firePos, 3).setUsage(THREE.DynamicDrawUsage));
@@ -174,7 +228,7 @@ export class Haystack {
           this.sc[id * 3] = k * (1.1 + rand() * 0.3);
           this.sc[id * 3 + 1] = k * (0.7 + rand() * 0.2);
           this.sc[id * 3 + 2] = k * (1.1 + rand() * 0.3);
-          _c.setHSL(0.12 + (rand() - 0.5) * 0.04, 0.5 + rand() * 0.3, 0.72 + rand() * 0.18);
+          _c.setHSL(0.115 + (rand() - 0.5) * 0.045, 0.55 + rand() * 0.3, 0.74 + rand() * 0.18);
           this.rgb[id * 3] = _c.r; this.rgb[id * 3 + 1] = _c.g; this.rgb[id * 3 + 2] = _c.b;
           this.col[id] = this.colList.length - 1;
           let s = SPC;
@@ -254,6 +308,9 @@ export class Haystack {
     const s = this.slot[id];
     if (s < 0) return;
     _c.fromArray(this.rgb, id * 3);
+    // дешёвое затенение: у земли пучки темнее
+    const ao = 0.62 + 0.38 * Math.min(1, (this.y[id] + 0.3) / 3.5);
+    _c.multiplyScalar(ao);
     if (this.burn[id] > 0) _c.lerp(BURNT, Math.min(1, this.burn[id] / 1.2));
     this.mesh.setColorAt(s, _c);
     this.dirtyC = true;
@@ -345,7 +402,7 @@ export class Haystack {
     const f = this.fire;
     if (!f) return;
     f.t += dt;
-    f.r += dt * 1.6;
+    f.r += dt * 4;
     f.scan -= dt;
     if (f.scan <= 0) {
       f.scan = 0.15;
@@ -382,7 +439,32 @@ export class Haystack {
     }
   }
 
-  update(dt, time) {
+  setTuftMax(n) { this.tuftMax = Math.min(n, this.tufts.instanceMatrix.count); this.tufts.visible = n > 0; }
+
+  // обновить соломинки вокруг точки (игрока)
+  updateTufts(p) {
+    const r2 = this.tuftRadius * this.tuftRadius;
+    let n = 0;
+    for (let s = 0; s < this.visCount && n < this.tuftMax; s++) {
+      const id = this.vis[s];
+      const dx = this.x[id] - p.x, dy = this.y[id] - p.y, dz = this.z[id] - p.z;
+      if (dx * dx + dy * dy + dz * dz > r2) continue;
+      const f = 0.45 + 0.55 * (this.straws[id] / SPC);
+      _p.set(this.x[id], this.y[id], this.z[id]);
+      _q.fromArray(this.quat, id * 4);
+      _s.set(f, f, f);
+      _m.compose(_p, _q, _s);
+      this.tufts.setMatrixAt(n++, _m);
+    }
+    this.tufts.count = n;
+    this.tufts.instanceMatrix.needsUpdate = true;
+  }
+
+  update(dt, time, viewer) {
+    if (viewer && this.tufts.visible) {
+      this.tuftT -= dt;
+      if (this.tuftT <= 0 || this.falling.size) { this.tuftT = 0.2; this.updateTufts(viewer); }
+    }
     if (this.falling.size) {
       const touched = new Set();
       for (const id of this.falling) {
@@ -394,6 +476,7 @@ export class Haystack {
           this.y[id] = target; this.vy[id] = 0;
           this.falling.delete(id);
           touched.add(c);
+          this.writeColor(id);
         }
         this.writeMatrix(id);
       }

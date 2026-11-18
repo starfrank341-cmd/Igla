@@ -1,8 +1,9 @@
 // Точка входа: игровой цикл, взаимодействия, стройка, экономика.
 import * as THREE from '../vendor/three.module.min.js';
-import { RARITIES, TOOLS, BUILDINGS, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, PLAYER, DIRS, needlesForLevel } from './config.js';
+import { RARITIES, TOOLS, BUILDINGS, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, PLAYER, DIRS, STACK, needlesForLevel } from './config.js';
 import { state, loadState, saveState, resetState, up, needleScore, strawValue, meltBonusOf, meltValueOf } from './state.js';
-import { createWorld } from './world.js';
+import { createWorld, QUALITY } from './world.js';
+import { ViewModel } from './viewmodel.js';
 import { Haystack } from './haystack.js';
 import { Needles, rollQuality } from './needles.js';
 import { Buildings } from './buildings.js';
@@ -12,12 +13,23 @@ import { UI, fmt } from './ui.js';
 import { sfx, vibrate } from './audio.js';
 
 const canvas = document.getElementById('c');
-const { renderer, scene, camera } = createWorld(canvas);
+const hadSave = loadState();
+const world = createWorld(canvas, state.settings.quality);
+const { renderer, scene, camera } = world;
+renderer.autoClear = false;
+const vm = new ViewModel();
 const controls = new Controls(camera, canvas, document.getElementById('joy'), document.getElementById('knob'));
 const stack = new Haystack(scene);
 const needles = new Needles(scene, stack);
 const buildings = new Buildings(scene, stack);
 const player = new Player(scene);
+// точка "в руке" (куда летят соломинки и иглы) — прикреплена к камере
+const handPoint = new THREE.Object3D();
+handPoint.position.set(0.18, -0.3, -0.7);
+camera.add(handPoint);
+player.hand = handPoint;
+controls.onJump = () => player.jump();
+let eyeY = 0, detS = 0, lowFps = 0;
 const fx = makeFx(scene);
 const straws = makeStrawFx(scene);
 
@@ -37,8 +49,18 @@ const game = {
   cooldowns: {},
   xrayUntil: 0,
   build: null, // {type, x, z, dir}
-  pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-  maxPixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+  pixelRatio: 1,
+  maxPixelRatio: 1,
+  world,
+
+  applyQuality() {
+    const Q = QUALITY[state.settings.quality] || QUALITY.high;
+    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, Q.maxDpr);
+    this.pixelRatio = this.maxPixelRatio;
+    world.setShadows(Q.shadows);
+    stack.setTuftMax(Q.tufts);
+    resize();
+  },
 
   xrayActive() { return time < this.xrayUntil; },
   hasBuilding(t) { return buildings.list.some(b => b.type === t); },
@@ -100,7 +122,7 @@ const game = {
   },
 
   buildStart(type) {
-    const h = player.heading;
+    const h = controls.yaw;
     this.build = { type, x: Math.round(player.pos.x + Math.cos(h) * 2), z: Math.round(player.pos.z + Math.sin(h) * 2), dir: 0 };
     const a = Math.atan2(this.build.z, this.build.x); // по умолчанию — от стога
     this.build.dir = ((Math.round(a / (Math.PI / 2)) % 4) + 4) % 4;
@@ -161,7 +183,7 @@ const game = {
     state.stackNeedles = needles.spawnForStack(needlesForLevel(state.stackLevel), state.upgrades.luck, state.stackLevel);
     state.meltedThisStack = 0;
     for (const d of buildings.docks) { d.vehicle.col = null; d.vehicle.mode = 'idle'; }
-    if (Math.hypot(player.pos.x, player.pos.z) < 11) player.pos.set(13, 0, 3);
+    if (Math.hypot(player.pos.x, player.pos.z) < STACK.radius + 1) player.pos.set(STACK.radius + 3, 0, 3);
     this.save();
   },
 
@@ -188,7 +210,7 @@ const game = {
       case 'burn': state.hasLighter = false; state.tool = 'hand'; stack.ignite(new THREE.Vector3(0, 1, 0)); sfx.fire(); return 'close';
       case 'newstack': this.newStack(); return 'close';
       case 'tpTop': player.pos.set(0.3, stack.heightAt(0.3, 0) + 0.5, 0); return 'close';
-      case 'tpHome': { const c = buildings.list.find(b => b.type === 'cauldron'); if (c) player.pos.set(c.cx + 1.5, 0, c.cz); return 'close'; }
+      case 'tpHome': { const c = buildings.list.find(b => b.type === 'cauldron'); if (c) { player.pos.set(c.cx + 2, 0, c.cz); controls.yaw = Math.PI; controls.pitch = -0.2; } return 'close'; }
       case 'tpNeedle': {
         const n = needles.list.find(n => n.state === 'hidden');
         if (n) player.pos.set(n.pos.x + 0.6, stack.heightAt(n.pos.x + 0.6, n.pos.z) + 0.3, n.pos.z);
@@ -211,6 +233,7 @@ const game = {
   save() {
     state.buildings = buildings.serialize();
     state.player = { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2) };
+    state.look = { y: +controls.yaw.toFixed(3), p: +controls.pitch.toFixed(3) };
     state.stack = { seed: stack.seed, data: stack.snapshot(), needles: needles.snapshot() };
     saveState();
   },
@@ -395,6 +418,7 @@ function takeStraws(ids, point, perChunk) {
   if (total) {
     state.basket += total;
     player.grab();
+    vm.grab();
     sfx.pick();
   }
 }
@@ -531,8 +555,9 @@ function resize() {
   renderer.setPixelRatio(game.pixelRatio);
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
-  camera.fov = camera.aspect < 1 ? 65 : 55;
+  camera.fov = camera.aspect < 1 ? 80 : 68;
   camera.updateProjectionMatrix();
+  vm.resize(camera.aspect);
 }
 addEventListener('resize', resize);
 
@@ -543,6 +568,10 @@ function adaptQuality(dt) {
     const fps = perfFrames / perfAcc;
     if (fps < 40 && game.pixelRatio > 0.7) { game.pixelRatio = Math.max(0.7, game.pixelRatio - 0.2); resize(); }
     else if (fps > 57 && game.pixelRatio < game.maxPixelRatio) { game.pixelRatio = Math.min(game.maxPixelRatio, game.pixelRatio + 0.1); resize(); }
+    // если даже на минимальном разрешении тормозит — выключаем тени
+    if (fps < 30 && game.pixelRatio <= 0.75 && world.sun.castShadow) {
+      if (++lowFps >= 3) { world.setShadows(false); ui.toast('⚙️ Тени отключены для плавности (Магазин → Графика)', 'info'); }
+    } else lowFps = 0;
     perfAcc = 0; perfFrames = 0;
     if (state.admin.fps) document.getElementById('fps').textContent = `${fps.toFixed(0)} FPS · x${game.pixelRatio.toFixed(2)} · пучков ${stack.visCount}`;
   }
@@ -550,26 +579,27 @@ function adaptQuality(dt) {
 
 // ---------- старт ----------
 function setupNewGame() {
-  buildings.place('cauldron', 12, 5, 2);
-  buildings.place('seller', 16, -1, 0);
-  for (let x = 12; x <= 15; x++) buildings.place('conveyor', x, 0, 0);
-  player.pos.set(13.5, 0, 2.5);
-  player.heading = Math.PI;
-  controls.yaw = 0.35;
+  const R = STACK.radius;
+  buildings.place('cauldron', R + 2, 5, 2);
+  buildings.place('seller', R + 6, -1, 0);
+  for (let x = R + 2; x <= R + 5; x++) buildings.place('conveyor', x, 0, 0);
+  player.pos.set(R + 4.5, 0, 3);
+  controls.yaw = Math.PI + 0.15;
+  controls.pitch = 0.22;
   game.newStack();
 }
 
-const hadSave = loadState();
 if (hadSave && state.stack && state.stack.data && state.buildings) {
   for (const b of state.buildings) buildings.place(b.t, b.x, b.z, b.d, b);
   stack.generate(state.stack.seed, state.stack.data);
   needles.restore(state.stack.needles);
   if (state.player) player.pos.set(state.player.x, state.player.y, state.player.z);
+  if (state.look) { controls.yaw = state.look.y; controls.pitch = state.look.p; }
 } else {
   setupNewGame();
 }
-controls.target.set(player.pos.x, player.pos.y + 1.4, player.pos.z);
-resize();
+eyeY = player.pos.y + PLAYER.eye;
+game.applyQuality();
 if (!hadSave) {
   setTimeout(() => ui.toast('👋 Джойстик — слева внизу, поворот камеры — свайп. Нажми на сено рядом, чтобы взять соломинку.', 'info'), 400);
   setTimeout(() => ui.toast('🪡 В стоге спрятаны иглы. Найди все, переплавь в котле 🫕 и сожги стог зажигалкой!', 'info'), 4000);
@@ -590,11 +620,18 @@ function frame() {
   buildings.harv.rate = up('harvRate');
   buildings.harv.cap = up('harvCap');
 
-  player.update(dt, controls.input(), controls.yaw, stack, Math.min(1, state.basket / up('basket')));
-  focus.set(player.pos.x, player.pos.y + 1.4, player.pos.z);
-  controls.update(rawDt, focus, stack);
+  const fill = Math.min(1, state.basket / up('basket'));
+  player.update(dt, controls.input(), controls.yaw, stack, fill);
+  // глаза: плавно поднимаемся на ступеньки, падаем — сразу
+  const wantEye = player.pos.y + PLAYER.eye;
+  eyeY = wantEye < eyeY ? wantEye : eyeY + (wantEye - eyeY) * Math.min(1, rawDt * 14);
+  focus.set(player.pos.x, eyeY, player.pos.z);
+  controls.update(focus);
+  world.update(time, player.pos);
+  vm.setTool(state.tool);
+  vm.update(rawDt, time, player.moving, fill, state.tool === 'detector' ? detS : 0);
 
-  stack.update(dt, time);
+  stack.update(dt, time, player.pos);
   const scanner = buildings.list.find(b => b.type === 'scanner');
   needles.setScanner(!!scanner);
   needles.setXray(state.admin.showNeedles || game.xrayActive());
@@ -634,13 +671,17 @@ function frame() {
     tmpV.set(player.pos.x, player.pos.y + 0.8, player.pos.z);
     const d = needles.nearestHidden(tmpV);
     const s = Math.max(0, 1 - d / range);
+    detS = s;
     ui.detector(true, s, d, range);
     detBeepT -= dt;
     if (s > 0 && detBeepT <= 0) { sfx.detector(s); detBeepT = 1.1 - s * 1.0; if (s > 0.85) vibrate(30); }
   } else ui.detector(false);
 
   ui.refreshHud(time);
+  renderer.clear();
   renderer.render(scene, camera);
+  renderer.clearDepth();
+  renderer.render(vm.scene, vm.camera);
 
   saveT += rawDt;
   if (saveT > 8) { saveT = 0; game.save(); }
@@ -648,6 +689,14 @@ function frame() {
 frame();
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) game.save(); });
+// полноэкранный горизонтальный режим (в браузере — после первого касания; в APK ориентация задана в манифесте)
+addEventListener('pointerdown', function goLandscape() {
+  removeEventListener('pointerdown', goLandscape);
+  const el = document.documentElement;
+  if (el.requestFullscreen && !document.fullscreenElement) {
+    el.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => {});
+  }
+}, { once: false });
 addEventListener('pagehide', () => game.save());
 window.__game = game;
 window.__controls = controls;

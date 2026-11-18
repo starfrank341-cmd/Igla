@@ -1,6 +1,7 @@
 // HTML-интерфейс поверх 3D: HUD, инструменты, стройка, магазин, иглы, админ-меню.
 import { RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, STACK } from './config.js';
 import { state, up, needleScore, incomeMult, meltBonusOf, meltValueOf } from './state.js';
+import { QUALITY } from './world.js';
 
 const $ = id => document.getElementById(id);
 
@@ -25,6 +26,7 @@ export class UI {
     $('btnShop').onclick = () => this.open('shop');
     $('btnCol').onclick = () => this.open('needles');
     $('btnAdmin').onclick = () => this.open('admin');
+    $('btnJump').addEventListener('pointerdown', e => { e.preventDefault(); game.player.jump(); });
     $('panelClose').onclick = () => this.close();
     $('panelBg').onclick = () => this.close();
     $('scanAlert').onclick = () => game.goToGroundNeedle();
@@ -231,7 +233,9 @@ export class UI {
     h += `<div class="settings">
       <label><input type="checkbox" data-set="sound" ${state.settings.sound ? 'checked' : ''}> Звук</label>
       <label><input type="checkbox" data-set="vibro" ${state.settings.vibro ? 'checked' : ''}> Вибрация</label>
-    </div>`;
+      <label>Графика: <select data-set="quality">${Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${state.settings.quality === k ? 'selected' : ''}>${q.name}</option>`).join('')}</select></label>
+    </div>
+    <p class="cd2">Высокая — тени и сглаживание. Если игра тормозит, выбери «Среднюю» или «Низкую». Сглаживание меняется после перезапуска.</p>`;
     return h;
   }
 
@@ -321,7 +325,8 @@ export class UI {
     const k = e.target.dataset.set;
     if (!k) return;
     if (k.startsWith('adm:')) state.admin[k.slice(4)] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
-    else state.settings[k] = e.target.checked;
+    else state.settings[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (k === 'quality') this.game.applyQuality();
     this.game.save();
   }
 }

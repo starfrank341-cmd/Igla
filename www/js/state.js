@@ -1,7 +1,7 @@
 // Состояние игрока + сохранение в localStorage.
 import { GAME_VERSION, UPGRADES, RARITIES } from './config.js';
 
-const SAVE_KEY = 'igla_save_v2';
+const SAVE_KEY = 'igla_save_v3';
 
 function freshState() {
   const upgrades = {};
@@ -26,7 +26,7 @@ function freshState() {
     player: null,           // {x, y, z}
     stats: { straws: 0, needles: 0, stacks: 0, earned: 0, melted: 0 },
     stack: null,
-    settings: { sound: true, vibro: true },
+    settings: { sound: true, vibro: true, quality: 'high' },
     admin: { showNeedles: false, timeScale: 1, fps: false },
   };
 }

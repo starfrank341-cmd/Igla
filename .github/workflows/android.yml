@@ -28,6 +28,7 @@ jobs:
       - name: Создать Android-проект
         run: |
           npx cap add android
+          bash scripts/patch-android.sh
           npx cap sync android
 
       - name: Собрать APK

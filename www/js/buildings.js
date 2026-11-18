@@ -49,6 +49,7 @@ export class Buildings {
     this.convBelts = new THREE.InstancedMesh(beltGeo, new THREE.MeshBasicMaterial({ map: this.beltTex }), MAX_CONV);
     this.convFrames.count = this.convBelts.count = 0;
     this.convFrames.frustumCulled = this.convBelts.frustumCulled = false;
+    this.convFrames.castShadow = this.convFrames.receiveShadow = this.convBelts.receiveShadow = true;
     scene.add(this.convFrames, this.convBelts);
 
     const baleGeo = new THREE.BoxGeometry(0.42, 0.28, 0.38); baleGeo.translate(0, 0.14, 0);
@@ -56,6 +57,7 @@ export class Buildings {
     this.items.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.items.count = 0;
     this.items.frustumCulled = false;
+    this.items.castShadow = true;
     scene.add(this.items);
 
     // призрак для строительства
@@ -92,7 +94,7 @@ export class Buildings {
     for (const [tx, tz] of this.footprint(type, x, z)) {
       if (this.grid.has(key(tx, tz))) return false;
       const d = Math.hypot(tx, tz);
-      if (d < STACK.radius + 1.2 || d > 36) return false;
+      if (d < STACK.radius + 1.2 || d > 66) return false;
     }
     return true;
   }
@@ -116,6 +118,7 @@ export class Buildings {
       b.group = this['make_' + type](b);
       b.group.position.set(cx, 0, cz);
       b.group.rotation.y = -dir * Math.PI / 2;
+      b.group.traverse(o => { if (o.isMesh && !o.material.transparent) o.castShadow = o.receiveShadow = true; });
       this.scene.add(b.group);
       if (type === 'harvester') {
         b.store = extra.s || 0;
@@ -222,8 +225,9 @@ export class Buildings {
     const logs = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.1, 0.12), new THREE.MeshLambertMaterial({ color: 0x5a3a20 }));
     logs.position.y = 0.05;
     const logs2 = logs.clone(); logs2.rotation.y = Math.PI / 2;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.25), new THREE.MeshBasicMaterial({ map: textTexture('КОТЁЛ', 256, 64, '#333', '#ffb060'), side: THREE.DoubleSide }));
-    sign.position.set(0, 1.55, 0);
+    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTexture('КОТЁЛ', 256, 64, '#333', '#ffb060') }));
+    sign.scale.set(1.0, 0.25, 1);
+    sign.position.set(0, 1.6, 0);
     b.liquid = liquid; b.fire = fire; b.sign = sign;
     g.add(pot, liquid, fire, logs, logs2, sign);
     return g;
@@ -280,6 +284,7 @@ export class Buildings {
       const w = new THREE.Mesh(wheelGeo, m.dark); w.position.set(x, 0.23, z); g.add(w); wheels.push(w);
     }
     g.add(body, cab, roof, tank, rotor);
+    g.traverse(o => { if (o.isMesh) o.castShadow = true; });
     const [dx, dz] = DIRS[dock.dir];
     g.position.set(dock.cx - dx * 1.1, 0, dock.cz - dz * 1.1);
     this.scene.add(g);
@@ -359,7 +364,6 @@ export class Buildings {
       if (b.type === 'cauldron') {
         b.fire.scale.set(1 + Math.sin(time * 13) * 0.1, 1 + Math.sin(time * 17) * 0.2, 1 + Math.cos(time * 11) * 0.1);
         b.liquid.material.color.setHSL(0.07, 1, 0.5 + Math.sin(time * 3) * 0.06);
-        b.sign.rotation.y = time * 0.8;
       } else if (b.type === 'scanner') {
         b.head.rotation.y += dt * 1.5;
       }
