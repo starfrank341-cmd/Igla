@@ -4,6 +4,8 @@ import { BUILDINGS, DIRS, STACK, BUNDLE, MACHINE_NAME } from './config.js';
 import { textTexture } from './world.js';
 import { strawTexture, hayClumpGeometry, hayClumpMaterial } from './haystack.js';
 import { makeBlob } from './environment.js';
+import { ConveyorMeshes, classify, itemPose, pathLength } from './conveyor.js';
+const SELLER_W = 1.86, SELLER_H = 1.35;
 
 const MAX_CONV = 1500;
 const MAX_ITEMS = 1200;
@@ -251,14 +253,8 @@ export class Buildings {
     this.onDockWarn = null;
 
     // конвейеры — instanced
-    this.convFrames = new THREE.InstancedMesh(conveyorFrameGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), MAX_CONV);
-    const beltGeo = new THREE.PlaneGeometry(1, 0.8); beltGeo.rotateX(-Math.PI / 2); beltGeo.translate(0, BELT_Y, 0);
     this.beltTex = beltTexture();
-    this.convBelts = new THREE.InstancedMesh(beltGeo, new THREE.MeshLambertMaterial({ map: this.beltTex }), MAX_CONV);
-    this.convFrames.count = this.convBelts.count = 0;
-    this.convFrames.frustumCulled = this.convBelts.frustumCulled = false;
-    this.convFrames.castShadow = this.convFrames.receiveShadow = this.convBelts.receiveShadow = true;
-    scene.add(this.convFrames, this.convBelts);
+    this.conv = new ConveyorMeshes(scene, this.beltTex, MAX_CONV);
 
     this.items = new THREE.InstancedMesh(baleGeometry(), new THREE.MeshLambertMaterial({ map: baleTexture(), side: THREE.DoubleSide }), MAX_ITEMS);
     this.items.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -336,6 +332,7 @@ export class Buildings {
       }
     }
     this.list.push(b);
+    if (type !== 'conveyor') this.rebuildConveyors();
     return b;
   }
 
@@ -352,21 +349,17 @@ export class Buildings {
         if (b.vehicle.col) b.vehicle.col.claimed = false;
         this.docks.splice(this.docks.indexOf(b), 1);
       }
+      this.rebuildConveyors();
     }
   }
 
   clearAll() { for (const b of this.list.slice()) this.remove(b); }
 
+  // форма каждой ленты по соседям (прямая/поворот, стенки, проёмы) + окна в скупках
   rebuildConveyors() {
-    this.conveyors.forEach((b, i) => {
-      _q.setFromAxisAngle(_up, -b.dir * Math.PI / 2);
-      _p.set(b.x, 0, b.z);
-      _m.compose(_p, _q, _s.set(1, 1, 1));
-      this.convFrames.setMatrixAt(i, _m);
-      this.convBelts.setMatrixAt(i, _m);
-    });
-    this.convFrames.count = this.convBelts.count = this.conveyors.length;
-    this.convFrames.instanceMatrix.needsUpdate = this.convBelts.instanceMatrix.needsUpdate = true;
+    classify(this.conveyors, (x, z) => this.at(x, z), (n, c) => !!n && n.type === 'harvester' && this.connected(n) === c);
+    this.conv.rebuild(this.conveyors);
+    this.updateSellerPorts();
   }
 
   setGhost(type, x, z, dir, valid) {
@@ -381,6 +374,8 @@ export class Buildings {
   }
 
   // ---------- модели ----------
+  // Скупка: постоянная часть (цоколь, крыша, вывески, монета) + стены, которые пересобираются,
+  // когда подключают/отключают конвейеры: в стене появляется приёмное окно ровно напротив ленты.
   make_seller(b) {
     const g = new THREE.Group();
     if (!this.sellerMats) {
@@ -391,146 +386,260 @@ export class Buildings {
         trim: new THREE.MeshLambertMaterial({ color: 0xf2ead8 }),
         door: new THREE.MeshLambertMaterial({ map: barnDoorTexture() }),
         sign: new THREE.MeshBasicMaterial({ map: sellerSignTexture() }),
-        hole: new THREE.MeshBasicMaterial({ color: 0x140a05 }),
-        frame: new THREE.MeshLambertMaterial({ color: 0xe0a020 }),
+        tunnel: new THREE.MeshLambertMaterial({ color: 0x24160c, side: THREE.BackSide }),
+        frame: new THREE.MeshLambertMaterial({ color: 0xd99a1e }),
+        flap: new THREE.MeshLambertMaterial({ color: 0x2c2f33 }),
         coin: new THREE.MeshPhongMaterial({ color: 0xffc928, emissive: 0x6a4a00, shininess: 80, specular: 0xffffff }),
         stone: new THREE.MeshLambertMaterial({ color: 0x8a8a84, flatShading: true }),
+        iron: new THREE.MeshLambertMaterial({ color: 0x2a2a2e }),
       };
     }
     const m = this.sellerMats;
-    const W = 1.86, H = 1.35;
-    // каменный цоколь
-    const base = new THREE.Mesh(new THREE.BoxGeometry(W + 0.12, 0.18, W + 0.12), m.stone);
-    base.position.y = 0.09;
-    // стены
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(W, H, W), m.wall);
-    wall.position.y = 0.18 + H / 2;
-    g.add(base, wall);
-    // белые угловые стойки и пояс
+    const W = SELLER_W, H = SELLER_H, Y0 = 0.18;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(W + 0.12, Y0, W + 0.12), m.stone);
+    base.position.y = Y0 / 2;
+    g.add(base);
+    // угловые стойки (поверх стыков стен) и пояс под крышей
     for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, H + 0.02, 0.1), m.trim);
-      post.position.set(x * W / 2, 0.18 + H / 2, z * W / 2);
+      post.position.set(x * W / 2, Y0 + H / 2, z * W / 2);
       g.add(post);
     }
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(W + 0.04, 0.07, W + 0.04), m.trim);
-    belt.position.y = 0.18 + H;
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(W + 0.06, 0.07, W + 0.06), m.trim);
+    belt.position.y = Y0 + H;
     g.add(belt);
-    // двускатная крыша: призма, торцы — доски, скаты — черепица
+    // двускатная крыша (конёк вдоль Z); фронтоны — доски
     const shape = new THREE.Shape();
     shape.moveTo(-W / 2 - 0.2, 0); shape.lineTo(0, 0.95); shape.lineTo(W / 2 + 0.2, 0); shape.lineTo(-W / 2 - 0.2, 0);
     const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: W + 0.3, bevelEnabled: false });
     roofGeo.translate(0, 0, -(W + 0.3) / 2);
     const roof = new THREE.Mesh(roofGeo, [m.wall, m.roof]);
-    roof.position.y = 0.18 + H;
+    roof.position.y = Y0 + H;
     g.add(roof);
     const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, W + 0.4), m.trim);
-    ridge.position.y = 0.18 + H + 0.98;
+    ridge.position.y = Y0 + H + 0.97;
     g.add(ridge);
-    // дверь и вывеска со стороны стога (-x) и вывеска с другой стороны
-    const door = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.05), m.door);
-    door.position.set(-W / 2 - 0.006, 0.18 + 0.55, 0); door.rotation.y = -Math.PI / 2;
-    g.add(door);
-    for (const sx of [-1, 1]) {
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.375), m.sign);
-      sign.position.set(sx * (W / 2 + 0.03), 0.18 + H + 0.25, 0);
-      sign.rotation.y = sx < 0 ? -Math.PI / 2 : Math.PI / 2;
+    // вывески — на треугольных фронтонах (не налезают на скаты)
+    for (const sz of [-1, 1]) {
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.275), m.sign);
+      sign.position.set(0, Y0 + H + 0.3, sz * ((W + 0.3) / 2 + 0.006));
+      sign.rotation.y = sz < 0 ? Math.PI : 0;
       g.add(sign);
     }
-    // приёмные окна для конвейера на каждой стороне
-    for (let i = 0; i < 4; i++) {
-      const a = i * Math.PI / 2;
-      if (i === 2) continue; // со стороны двери окна нет — там дверь
-      const fr = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.5, 0.04), m.frame);
-      const hole = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.38), m.hole);
-      const nx = Math.cos(a), nz = Math.sin(a);
-      fr.position.set(nx * (W / 2 + 0.01), 0.55, nz * (W / 2 + 0.01));
-      fr.rotation.y = -a + Math.PI / 2;
-      hole.position.set(nx * (W / 2 + 0.035), 0.55, nz * (W / 2 + 0.035));
-      hole.rotation.y = -a + Math.PI / 2;
-      g.add(fr, hole);
-    }
-    // вращающаяся монета на крыше
-    const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.07, 24), m.coin);
-    coin.rotation.x = Math.PI / 2;
+    // монета на стойке, вырастающей из конька
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.32, 8), m.iron);
+    pole.position.y = Y0 + H + 1.02 + 0.16;
+    g.add(pole);
     const coinHolder = new THREE.Group();
+    const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.06, 28), m.coin);
+    coin.rotation.x = Math.PI / 2;
     coinHolder.add(coin);
-    coinHolder.position.y = 0.18 + H + 1.45;
-    const dollar = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), new THREE.MeshBasicMaterial({ map: textTexture('$', 64, 64, 'rgba(0,0,0,0)', '#8a5a00'), transparent: true, side: THREE.DoubleSide }));
-    dollar.position.z = 0.04;
-    coin.add(dollar);
-    dollar.rotation.x = -Math.PI / 2;
-    dollar.position.set(0, 0.04, 0);
-    const dollar2 = dollar.clone(); dollar2.position.y = -0.04; dollar2.rotation.x = Math.PI / 2;
-    coin.add(dollar2);
+    const dollarMat = new THREE.MeshBasicMaterial({ map: textTexture('$', 64, 64, 'rgba(0,0,0,0)', '#8a5a00'), transparent: true, side: THREE.DoubleSide });
+    for (const sz of [-1, 1]) { const d = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), dollarMat); d.position.z = sz * 0.032; if (sz < 0) d.rotation.y = Math.PI; coinHolder.add(d); }
+    coinHolder.position.y = Y0 + H + 1.02 + 0.32 + 0.28;
     g.add(coinHolder);
     b.coin = coinHolder;
-    // фонарь над дверью (светит ночью)
-    const lampBox = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.08), new THREE.MeshBasicMaterial({ color: 0xffe9a0 }));
-    lampBox.position.set(-W / 2 - 0.08, 0.18 + 1.18, 0.62);
-    const lampGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex || (this.glowTex = glowTexture()), color: 0xffd890, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    lampGlow.position.copy(lampBox.position); lampGlow.scale.set(1.6, 1.6, 1);
-    g.add(lampBox, lampGlow);
-    b.lamps = [lampGlow];
+    b.coinBaseY = coinHolder.position.y;
+    // стены, дверь, приёмные окна, фонарь — в отдельной группе
+    b.dyn = new THREE.Group();
+    g.add(b.dyn);
+    b.flaps = [];
+    b.lamps = [];
     b.pulse = 0;
+    b.portsKey = null;
+    this.buildSellerWalls(b, []);
     return g;
   }
 
+  // ports: [{ side: 0..3 (внешняя нормаль = DIRS[side]), off: смещение вдоль стены }]
+  buildSellerWalls(b, ports) {
+    const key = ports.map(p => p.side + ':' + p.off).sort().join('|');
+    if (key === b.portsKey) return;
+    b.portsKey = key;
+    const m = this.sellerMats;
+    const W = SELLER_W, H = SELLER_H, Y0 = 0.18, T = 0.07;
+    const PW = 0.66, PY0 = 0.28, PY1 = 0.82;                 // проём: ширина, низ, верх
+    for (const o of b.dyn.children.slice()) { b.dyn.remove(o); if (o.geometry && o.userData.own) o.geometry.dispose(); }
+    b.flaps.length = 0; b.lamps.length = 0;
+    // дверь — на стороне без окон (предпочтительно лицом к стогу, т.е. к центру поля)
+    const towardStack = Math.abs(b.cx) > Math.abs(b.cz) ? (b.cx > 0 ? 2 : 0) : (b.cz > 0 ? 3 : 1);
+    const order = [towardStack, (towardStack + 1) % 4, (towardStack + 3) % 4, (towardStack + 2) % 4];
+    let doorSide = order.find(s => !ports.some(p => p.side === s));
+    let doorOff = 0;
+    if (doorSide === undefined) { doorSide = order[0]; doorOff = ports.some(p => p.side === doorSide && p.off < 0) ? 0.5 : -0.5; }
+    else if (ports.some(p => p.side === doorSide)) doorOff = 0;
+    const pieces = [];
+    for (let s = 0; s < 4; s++) {
+      const [nx, nz] = DIRS[s];
+      const tx = -nz, tz = nx; // касательная вдоль стены
+      const holes = ports.filter(p => p.side === s).map(p => p.off).sort((a, c) => a - c);
+      // интервалы вдоль стены: сплошные и с проёмами
+      const box = (u0, u1, y0, y1) => {
+        if (u1 - u0 < 0.005 || y1 - y0 < 0.005) return;
+        const geo = new THREE.BoxGeometry(u1 - u0, y1 - y0, T);
+        const uc = (u0 + u1) / 2, yc = (y0 + y1) / 2, d = W / 2 - T / 2;
+        geo.rotateY(Math.atan2(-tz, tx));
+        geo.translate(nx * d + tx * uc, yc, nz * d + tz * uc);
+        pieces.push(geo);
+      };
+      let u = -W / 2;
+      for (const h of holes) {
+        box(u, h - PW / 2, Y0, Y0 + H);                 // сплошной кусок до проёма
+        box(h - PW / 2, h + PW / 2, Y0, PY0);           // под проёмом
+        box(h - PW / 2, h + PW / 2, PY1, Y0 + H);       // над проёмом
+        u = h + PW / 2;
+        this.addSellerPort(b, nx, nz, tx, tz, h, PW, PY0, PY1);
+      }
+      box(u, W / 2, Y0, Y0 + H);
+    }
+    // стены одним мешем; UV — по положению вершин, доски идут непрерывно через все куски
+    const merged = mergeColored(pieces.map(geo => ({ geo, color: 0xffffff })));
+    const P = merged.attributes.position, N = merged.attributes.normal, U = merged.attributes.uv;
+    for (let i = 0; i < P.count; i++) {
+      const ax = Math.abs(N.getX(i)), az = Math.abs(N.getZ(i));
+      const along = ax > az ? P.getZ(i) : P.getX(i);
+      U.setXY(i, (along + W / 2) / W, (P.getY(i) - Y0) / H);
+    }
+    const walls = new THREE.Mesh(merged, m.wall);
+    walls.userData.own = true;
+    b.dyn.add(walls);
+    // дверь
+    const [dnx, dnz] = DIRS[doorSide];
+    const door = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.0), m.door);
+    door.position.set(dnx * (W / 2 + 0.004) + -dnz * doorOff, Y0 + 0.5, dnz * (W / 2 + 0.004) + dnx * doorOff);
+    door.rotation.y = Math.atan2(dnx, dnz);
+    door.position.addScaledVector(new THREE.Vector3(dnx, 0, dnz), 0.012);
+    b.dyn.add(door);
+    // наличник: три планки вокруг двери
+    const tdx = -dnz, tdz = dnx;
+    for (const [w, h, u, y] of [[0.74, 0.06, 0, Y0 + 1.03], [0.06, 1.03, -0.34, Y0 + 0.515], [0.06, 1.03, 0.34, Y0 + 0.515]]) {
+      const pl = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.04), m.trim);
+      pl.position.set(dnx * (W / 2 + 0.01) + tdx * (doorOff + u), y, dnz * (W / 2 + 0.01) + tdz * (doorOff + u));
+      pl.rotation.y = door.rotation.y;
+      b.dyn.add(pl);
+    }
+    // фонарь на кронштейне сбоку от двери
+    const side = doorOff <= 0 ? 1 : -1;
+    const lx = dnx * (W / 2) + -dnz * (doorOff + side * 0.48), lz = dnz * (W / 2) + dnx * (doorOff + side * 0.48);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.025, 0.16), m.iron);
+    arm.position.set(lx + dnx * 0.08, Y0 + 1.2, lz + dnz * 0.08); arm.rotation.y = Math.atan2(dnx, dnz);
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.12, 8), new THREE.MeshBasicMaterial({ color: 0xffe9a0 }));
+    lamp.position.set(lx + dnx * 0.16, Y0 + 1.13, lz + dnz * 0.16);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.06, 8), m.iron); cap.position.copy(lamp.position); cap.position.y += 0.09;
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex || (this.glowTex = glowTexture()), color: 0xffd890, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.position.copy(lamp.position); glow.scale.set(1.5, 1.5, 1);
+    b.dyn.add(arm, lamp, cap, glow);
+    b.lamps.push(glow);
+  }
+
+  // приёмное окно: рамка, тёмный «тоннель» внутрь и резиновые шторки
+  addSellerPort(b, nx, nz, tx, tz, off, PW, PY0, PY1) {
+    const m = this.sellerMats, W = SELLER_W;
+    const yaw = Math.atan2(nx, nz);
+    const cx = nx * (W / 2) + tx * off, cz = nz * (W / 2) + tz * off, cy = (PY0 + PY1) / 2, ph = PY1 - PY0;
+    const tunnel = new THREE.Mesh(new THREE.BoxGeometry(PW, ph, 0.5), m.tunnel);
+    tunnel.position.set(cx - nx * 0.24, cy, cz - nz * 0.24); tunnel.rotation.y = yaw;
+    b.dyn.add(tunnel);
+    const fr = (w, h, x, y) => { const f = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), m.frame); f.position.set(cx + nx * 0.012 + tx * x, y, cz + nz * 0.012 + tz * x); f.rotation.y = yaw; b.dyn.add(f); };
+    fr(PW + 0.1, 0.05, 0, PY1 + 0.025); fr(PW + 0.1, 0.04, 0, PY0 - 0.02); fr(0.05, ph + 0.09, -PW / 2 - 0.025, cy); fr(0.05, ph + 0.09, PW / 2 + 0.025, cy);
+    // шторки висят от верха проёма
+    const n = 4, fw = PW / n - 0.012;
+    for (let i = 0; i < n; i++) {
+      const piv = new THREE.Group();
+      piv.position.set(cx - nx * 0.02 + tx * (-PW / 2 + (i + 0.5) * PW / n), PY1 - 0.01, cz - nz * 0.02 + tz * (-PW / 2 + (i + 0.5) * PW / n));
+      piv.rotation.y = yaw;
+      const fl = new THREE.Mesh(new THREE.BoxGeometry(fw, ph * 0.92, 0.012), m.flap);
+      fl.position.y = -ph * 0.46;
+      piv.add(fl);
+      b.dyn.add(piv);
+      b.flaps.push(piv);
+    }
+  }
+
+  // пересчитать окна всех скупок по подключённым конвейерам
+  updateSellerPorts() {
+    for (const s of this.list) {
+      if (s.type !== 'seller') continue;
+      const ports = [];
+      for (const c of this.conveyors) {
+        const [dx, dz] = DIRS[c.dir];
+        if (this.at(c.x + dx, c.z + dz) !== s) continue;
+        // сторона скупки, обращённая к ленте: нормаль = −направление ленты
+        const side = (c.dir + 2) % 4;
+        const [nx, nz] = DIRS[side];
+        const off = nx !== 0 ? c.z - s.cz : c.x - s.cx; // вдоль касательной (−nz, nx)
+        const t = nx !== 0 ? nx : -nz;                 // знак касательной
+        ports.push({ side, off: off * t });
+      }
+      this.buildSellerWalls(s, ports);
+    }
+  }
   make_harvester(b) {
     const g = new THREE.Group();
     if (!this.garageMats) {
       // профнастил
       const c = document.createElement('canvas'); c.width = c.height = 64;
       const x = c.getContext('2d');
-      for (let i = 0; i < 8; i++) { x.fillStyle = i % 2 ? '#8e98a2' : '#b4bec8'; x.fillRect(i * 8, 0, 8, 64); }
-      for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(90,60,40,${Math.random() * 0.25})`; x.fillRect(Math.random() * 64, Math.random() * 64, 2, 3); }
+      for (let i = 0; i < 8; i++) { const grd = x.createLinearGradient(i * 8, 0, i * 8 + 8, 0); grd.addColorStop(0, '#9aa4ae'); grd.addColorStop(0.5, '#c4ccd4'); grd.addColorStop(1, '#8a949e'); x.fillStyle = grd; x.fillRect(i * 8, 0, 8, 64); }
+      for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(110,70,40,${Math.random() * 0.22})`; x.fillRect(Math.random() * 64, 40 + Math.random() * 24, 2, 3); }
       const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 1);
-      // ворота-жалюзи
+      // ворота-жалюзи с жёлто-чёрной полосой
       const d = document.createElement('canvas'); d.width = d.height = 64;
       const y = d.getContext('2d');
       y.fillStyle = '#5d666f'; y.fillRect(0, 0, 64, 64);
-      for (let i = 0; i < 10; i++) { y.fillStyle = 'rgba(0,0,0,0.35)'; y.fillRect(0, i * 6.4 + 5, 64, 1.5); }
-      y.fillStyle = '#f0b020'; for (let i = 0; i < 8; i++) { y.save(); y.translate(i * 8, 58); y.rotate(-0.8); y.fillRect(0, 0, 4, 9); y.restore(); }
+      for (let i = 0; i < 10; i++) { y.fillStyle = 'rgba(0,0,0,0.35)'; y.fillRect(0, i * 6 + 4, 64, 1.5); y.fillStyle = 'rgba(255,255,255,0.12)'; y.fillRect(0, i * 6 + 5.5, 64, 1); }
+      for (let i = -1; i < 9; i++) { y.fillStyle = i % 2 ? '#1a1a1a' : '#f0b020'; y.beginPath(); y.moveTo(i * 8, 64); y.lineTo(i * 8 + 8, 64); y.lineTo(i * 8 + 14, 56); y.lineTo(i * 8 + 6, 56); y.fill(); }
       const dt2 = new THREE.CanvasTexture(d); dt2.colorSpace = THREE.SRGBColorSpace;
       this.garageMats = {
         wall: new THREE.MeshLambertMaterial({ map: t }),
         door: new THREE.MeshLambertMaterial({ map: dt2 }),
-        roof: new THREE.MeshLambertMaterial({ color: 0xe0661a }),
+        roof: new THREE.MeshLambertMaterial({ color: 0xe0661a, flatShading: true }),
         dark: new THREE.MeshLambertMaterial({ color: 0x2a2f35 }),
+        trim: new THREE.MeshLambertMaterial({ color: 0x4a525a }),
         lamp: new THREE.MeshBasicMaterial({ color: 0xffe9a0 }),
+        chute: new THREE.MeshLambertMaterial({ color: 0xf07a1a, side: THREE.DoubleSide }),
       };
     }
     const m = this.garageMats;
-    const shed = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.05, 1.0), m.wall);
-    shed.position.y = 0.53;
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.08, 1.08), m.dark);
-    base.position.y = 0.04;
-    // скатная крыша
-    const roofGeo = new THREE.BoxGeometry(1.16, 0.08, 1.16);
-    const roof = new THREE.Mesh(roofGeo, m.roof);
-    roof.position.y = 1.12; roof.rotation.z = 0.12;
-    // ворота с четырёх сторон не нужны — одни, со стороны парковки (повёрнуты в update)
-    const door = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.78), m.door);
-    door.position.set(-0.505, 0.43, 0); door.rotation.y = -Math.PI / 2;
-    // жёлоб выгрузки (смотрит на конвейер)
-    const chute = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.5), this.harvMats.body);
-    chute.position.set(0.6, 0.62, 0); chute.rotation.z = -0.35;
-    const chuteIn = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.02, 0.42), m.dark);
-    chuteIn.position.set(0.6, 0.69, 0); chuteIn.rotation.z = -0.35;
+    const H = 1.0;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.06, 1.04), m.dark); base.position.y = 0.03;
+    const shed = new THREE.Mesh(new THREE.BoxGeometry(0.96, H, 0.96), m.wall); shed.position.y = 0.06 + H / 2;
+    // односкатная крыша — призма, ровно лежит на стенах (выше со стороны ворот)
+    const rs = new THREE.Shape();
+    rs.moveTo(-0.56, 0); rs.lineTo(0.56, 0); rs.lineTo(0.56, 0.06); rs.lineTo(-0.56, 0.2); rs.lineTo(-0.56, 0);
+    const roofG = new THREE.ExtrudeGeometry(rs, { depth: 1.1, bevelEnabled: false }); roofG.translate(0, 0, -0.55);
+    const roof = new THREE.Mesh(roofG, m.roof); roof.position.y = 0.06 + H;
+    // уголки по рёбрам стен
+    for (const [cx, cz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.05, H, 0.05), m.trim); p.position.set(cx * 0.48, 0.06 + H / 2, cz * 0.48); g.add(p); }
+    // ворота в раме со стороны парковки (−X)
+    const door = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.74), m.door); door.position.set(-0.482, 0.06 + 0.37, 0); door.rotation.y = -Math.PI / 2;
+    const dTop = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.8), m.trim); dTop.position.set(-0.49, 0.06 + 0.77, 0);
+    for (const z of [-0.38, 0.38]) { const dp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.77, 0.05), m.trim); dp.position.set(-0.49, 0.06 + 0.385, z); g.add(dp); }
+    // жёлоб выгрузки к ленте (+X): лоток с бортами, выходит из проёма в стене и кончается над лентой
+    const chute = new THREE.Group();
+    const L = 0.5, slope = -0.42;
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(L, 0.025, 0.36), m.chute); floor.position.set(L / 2, 0, 0);
+    const s1 = new THREE.Mesh(new THREE.BoxGeometry(L, 0.1, 0.02), m.chute); s1.position.set(L / 2, 0.05, 0.18);
+    const s2 = s1.clone(); s2.position.z = -0.18;
+    chute.add(floor, s1, s2);
+    chute.position.set(0.47, 0.72, 0); chute.rotation.z = slope;
+    const opening = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.22), new THREE.MeshBasicMaterial({ color: 0x14100c }));
+    opening.position.set(0.482, 0.82, 0); opening.rotation.y = Math.PI / 2;
+    const openFrame = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.28, 0.46), m.trim); openFrame.position.set(0.485, 0.82, 0);
     // вывеска и фонарь над воротами
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.2), new THREE.MeshBasicMaterial({ map: textTexture(MACHINE_NAME, 256, 64, '#e0661a', '#fff') }));
-    sign.position.set(-0.506, 0.93, 0); sign.rotation.y = -Math.PI / 2;
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.14), m.lamp);
-    lamp.position.set(-0.55, 0.85, 0.3);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.17), new THREE.MeshBasicMaterial({ map: textTexture(MACHINE_NAME, 256, 64, '#e0661a', '#fff') }));
+    sign.position.set(-0.483, 0.06 + 0.9, 0); sign.rotation.y = -Math.PI / 2;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.02), m.trim); arm.position.set(-0.54, 0.06 + 0.86, 0.42);
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.09, 8), m.lamp); lamp.position.set(-0.6, 0.06 + 0.82, 0.42);
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex || (this.glowTex = glowTexture()), color: 0xffe0a0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    glow.position.copy(lamp.position); glow.scale.set(1.2, 1.2, 1);
+    glow.position.copy(lamp.position); glow.scale.set(1.1, 1.1, 1);
     b.lamps = [glow];
-    const warn = new THREE.Mesh(new THREE.OctahedronGeometry(0.18), new THREE.MeshBasicMaterial({ color: 0xff3030 }));
-    warn.position.y = 1.65;
+    const warn = new THREE.Mesh(new THREE.OctahedronGeometry(0.16), new THREE.MeshBasicMaterial({ color: 0xff3030 }));
+    warn.position.y = 1.7;
     b.warn = warn;
-    g.add(base, shed, roof, door, chute, chuteIn, sign, lamp, glow, warn);
+    g.add(base, shed, roof, door, dTop, chute, opening, openFrame, sign, arm, lamp, glow, warn);
     return g;
   }
-
 
   make_cauldron(b) {
     const g = new THREE.Group();
@@ -657,127 +766,171 @@ export class Buildings {
 
   make_scanner(b) {
     const g = new THREE.Group();
-    const mat = new THREE.MeshLambertMaterial({ color: 0xd8dde3 });
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.15, 2.6, 6), mat);
-    pole.position.y = 1.3;
-    const head = new THREE.Group();
-    const dish = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2.5), new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
-    dish.rotation.x = Math.PI / 2.2;
-    dish.position.set(0, 2.6, 0.15);
-    head.add(dish);
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 4), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
-    lamp.position.y = 2.75;
+    const metal = new THREE.MeshPhongMaterial({ color: 0xd8dde3, shininess: 50, specular: 0x888888 });
+    const dark = new THREE.MeshLambertMaterial({ color: 0x3a4048 });
+    // тренога
+    const rod = (A, B, r, mat) => { const d = new THREE.Vector3().subVectors(B, A); const mm = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 8), mat); mm.position.addVectors(A, B).multiplyScalar(0.5); mm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); return mm; };
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3, c = Math.cos(a), sn = Math.sin(a);
+      g.add(rod(new THREE.Vector3(c * 0.05, 0.92, sn * 0.05), new THREE.Vector3(c * 0.45, 0.02, sn * 0.45), 0.03, dark));
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 10), dark); foot.position.set(c * 0.45, 0.01, sn * 0.45);
+      g.add(foot);
+    }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.12, 12), dark); hub.position.y = 0.93;
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 1.5, 12), metal); mast.position.y = 1.7;
+    // блок управления на мачте
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.12), dark); box.position.set(0, 1.25, 0.1);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.1), new THREE.MeshBasicMaterial({ color: 0x5cff8a })); screen.position.set(0, 1.29, 0.161);
+    g.add(hub, mast, box, screen);
+    // поворотная голова: вилка, параболическая тарелка, облучатель на трёх штангах
+    const head = new THREE.Group(); head.position.y = 2.48;
+    const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.1, 12), dark); head.add(yoke);
+    const tilt = new THREE.Group(); tilt.position.y = 0.12; tilt.rotation.x = -0.5; head.add(tilt);
+    const prof = []; for (let i = 0; i <= 10; i++) { const r = 0.04 + (i / 10) * 0.5; prof.push(new THREE.Vector2(r, (r * r) * 0.55)); }
+    const dish = new THREE.Mesh(new THREE.LatheGeometry(prof, 28), new THREE.MeshPhongMaterial({ color: 0xf2f4f6, shininess: 40, side: THREE.DoubleSide }));
+    dish.rotation.x = Math.PI / 2; // чаша смотрит вперёд (+Z)
+    tilt.add(dish);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.015, 6, 32), dark); rim.position.z = 0.16; tilt.add(rim);
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI * 2 / 3 + Math.PI / 2;
+      tilt.add(rod(new THREE.Vector3(Math.cos(a) * 0.5, Math.sin(a) * 0.5, 0.14), new THREE.Vector3(0, 0, 0.5), 0.008, dark));
+    }
+    const feed = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.1, 10), dark); feed.rotation.x = Math.PI / 2; feed.position.z = 0.52; tilt.add(feed);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
+    lamp.position.set(0.07, 1.44, 0.1);
+    const lampCap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 10), dark); lampCap.position.set(0.07, 1.4, 0.1);
     // дрон
     const drone = new THREE.Group();
-    const dBody = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.4), new THREE.MeshLambertMaterial({ color: 0x333a44 }));
+    const dBody = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.09, 0.3), new THREE.MeshLambertMaterial({ color: 0x333a44 }));
     drone.add(dBody);
-    for (const [x, z] of [[0.25, 0.25], [-0.25, 0.25], [0.25, -0.25], [-0.25, -0.25]]) {
-      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.02, 8), new THREE.MeshBasicMaterial({ color: 0x99aabb, transparent: true, opacity: 0.6 }));
-      r.position.set(x, 0.08, z); drone.add(r);
+    for (const [x, z] of [[0.22, 0.22], [-0.22, 0.22], [0.22, -0.22], [-0.22, -0.22]]) {
+      drone.add(rod(new THREE.Vector3(0, 0.03, 0), new THREE.Vector3(x, 0.03, z), 0.012, dark));
+      const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.05, 8), dark); motor.position.set(x, 0.04, z);
+      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.006, 12), new THREE.MeshBasicMaterial({ color: 0x99aabb, transparent: true, opacity: 0.45 }));
+      r.position.set(x, 0.07, z); drone.add(motor, r);
     }
     drone.position.set(0, 3.2, 0);
     drone.visible = false;
     b.head = head; b.lamp = lamp; b.drone = drone;
-    g.add(pole, head, lamp, drone);
+    g.add(head, lamp, lampCap, drone);
     return g;
   }
 
+  // Сеноед: перед — по +X. Все детали стоят друг на друге: рама на осях, корпус на раме,
+  // кабина на корпусе, бункер на раме сзади, подборщик на рычагах спереди.
   makeVehicle(dock) {
     const m = this.harvMats;
-    if (!m.hayTex) {
-      m.hayTex = strawTexture();
-      m.heap = new THREE.MeshLambertMaterial({ map: m.hayTex, color: 0xf0d080, flatShading: true });
+    if (!m.tire) {
       m.tire = new THREE.MeshLambertMaterial({ color: 0x1c1c1e });
       m.rim = new THREE.MeshLambertMaterial({ color: 0xf0b020 });
       m.chassis = new THREE.MeshLambertMaterial({ color: 0x33383e });
-      m.tint = new THREE.MeshLambertMaterial({ color: 0x2a4a62, transparent: true, opacity: 0.75 });
+      m.tint = new THREE.MeshPhongMaterial({ color: 0x24465e, transparent: true, opacity: 0.6, shininess: 100, specular: 0xffffff });
       m.light = new THREE.MeshBasicMaterial({ color: 0xfff2c0 });
       m.beacon = new THREE.MeshBasicMaterial({ color: 0xffa020 });
+      m.seat = new THREE.MeshLambertMaterial({ color: 0x2a2a2e });
     }
     const g = new THREE.Group();
-    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); g.add(o); return o; };
-    // рама и корпус (перед машины — по +x, там ротор)
-    add(new THREE.BoxGeometry(1.35, 0.14, 0.62), m.chassis, -0.05, 0.36, 0);
-    add(new THREE.BoxGeometry(0.55, 0.36, 0.7), m.body, 0.32, 0.6, 0);                 // капот
-    add(new THREE.BoxGeometry(0.56, 0.04, 0.72), m.dark, 0.32, 0.79, 0);               // решётка сверху
-    add(new THREE.BoxGeometry(0.62, 0.3, 0.86), m.body, -0.36, 0.58, 0);              // основание кабины/бункера
-    // кабина: стойки + тонированные стёкла + крыша
-    for (const [x, z] of [[0.08, 0.32], [0.08, -0.32], [-0.36, 0.32], [-0.36, -0.32]]) add(new THREE.BoxGeometry(0.05, 0.5, 0.05), m.dark, x, 0.98, z);
-    add(new THREE.BoxGeometry(0.02, 0.44, 0.6), m.tint, 0.09, 0.98, 0);
-    add(new THREE.BoxGeometry(0.42, 0.44, 0.02), m.tint, -0.14, 0.98, 0.32);
-    add(new THREE.BoxGeometry(0.42, 0.44, 0.02), m.tint, -0.14, 0.98, -0.32);
-    add(new THREE.BoxGeometry(0.56, 0.06, 0.74), m.body, -0.14, 1.25, 0);
-    const beacon = add(new THREE.CylinderGeometry(0.05, 0.06, 0.08, 8), m.beacon, -0.14, 1.32, 0);
-    // бункер сзади: открытый ящик, внутри — куча сена
-    const binMat = m.body;
-    add(new THREE.BoxGeometry(0.5, 0.04, 0.8), m.dark, -0.5, 0.74, 0);
-    add(new THREE.BoxGeometry(0.04, 0.34, 0.8), binMat, -0.75, 0.9, 0);
-    add(new THREE.BoxGeometry(0.04, 0.34, 0.8), binMat, -0.39, 0.9, 0);
-    add(new THREE.BoxGeometry(0.4, 0.34, 0.04), binMat, -0.57, 0.9, 0.39);
-    add(new THREE.BoxGeometry(0.4, 0.34, 0.04), binMat, -0.57, 0.9, -0.39);
+    const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0, parent = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); parent.add(o); return o; };
+    const RR = 0.3, FR = 0.2;               // радиусы задних и передних колёс
+    const AXR = -0.4, AXF = 0.42;           // оси
+    const FRAME_Y = 0.36;
+    // оси и рама
+    add(new THREE.CylinderGeometry(0.035, 0.035, 0.98, 8), m.chassis, AXR, RR, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.03, 0.03, 0.86, 8), m.chassis, AXF, FR, 0, Math.PI / 2);
+    add(new THREE.BoxGeometry(1.5, 0.1, 0.5), m.chassis, -0.08, FRAME_Y, 0);
+    for (const [x, y, h] of [[AXR, (RR + FRAME_Y) / 2, FRAME_Y - RR + 0.06], [AXF, (FR + FRAME_Y) / 2, FRAME_Y - FR + 0.06]]) add(new THREE.BoxGeometry(0.08, h, 0.42), m.chassis, x, y, 0); // стойки рама–ось
+    // моторный отсек (капот) спереди
+    add(new THREE.BoxGeometry(0.42, 0.3, 0.56), m.body, 0.31, FRAME_Y + 0.2, 0);
+    add(new THREE.BoxGeometry(0.43, 0.02, 0.4), m.dark, 0.31, FRAME_Y + 0.36, 0);              // решётка на капоте
+    for (const z of [0.2, -0.2]) add(new THREE.BoxGeometry(0.02, 0.07, 0.11), m.light, 0.525, FRAME_Y + 0.22, z); // фары
+    add(new THREE.BoxGeometry(0.02, 0.12, 0.26), m.dark, 0.525, FRAME_Y + 0.12, 0);           // радиатор
+    // кабина на корпусе: пол, стойки, крыша, стёкла, сиденье и руль
+    const CX = -0.14, CY = FRAME_Y + 0.06;
+    add(new THREE.BoxGeometry(0.46, 0.1, 0.62), m.body, CX, CY, 0);
+    for (const [x, z] of [[CX + 0.21, 0.29], [CX + 0.21, -0.29], [CX - 0.21, 0.29], [CX - 0.21, -0.29]]) add(new THREE.BoxGeometry(0.04, 0.52, 0.04), m.dark, x, CY + 0.31, z);
+    add(new THREE.BoxGeometry(0.52, 0.06, 0.68), m.body, CX, CY + 0.6, 0);
+    add(new THREE.BoxGeometry(0.01, 0.46, 0.54), m.tint, CX + 0.215, CY + 0.31, 0);
+    for (const z of [0.29, -0.29]) add(new THREE.BoxGeometry(0.38, 0.4, 0.01), m.tint, CX, CY + 0.34, z);
+    add(new THREE.BoxGeometry(0.16, 0.05, 0.22), m.seat, CX - 0.08, CY + 0.12, 0);
+    add(new THREE.BoxGeometry(0.04, 0.2, 0.22), m.seat, CX - 0.16, CY + 0.22, 0);
+    add(new THREE.TorusGeometry(0.06, 0.01, 6, 14), m.dark, CX + 0.12, CY + 0.28, 0, 0, Math.PI / 2, 0.6);
+    const beacon = add(new THREE.CylinderGeometry(0.045, 0.055, 0.07, 10), m.beacon, CX, CY + 0.665, 0);
+    // выхлоп на капоте
+    add(new THREE.CylinderGeometry(0.025, 0.025, 0.36, 8), m.dark, 0.38, FRAME_Y + 0.53, 0.2);
+    add(new THREE.CylinderGeometry(0.038, 0.03, 0.05, 8), m.dark, 0.38, FRAME_Y + 0.73, 0.2);
+    // бункер сзади на раме: дно + 4 борта, внутри — куча сена
+    const BX = -0.6, BY = FRAME_Y + 0.06;
+    add(new THREE.BoxGeometry(0.42, 0.03, 0.7), m.dark, BX, BY, 0);
+    for (const z of [0.34, -0.34]) add(new THREE.BoxGeometry(0.42, 0.3, 0.03), m.body, BX, BY + 0.15, z);
+    for (const x of [BX + 0.2, BX - 0.2]) add(new THREE.BoxGeometry(0.03, 0.3, 0.7), m.body, x, BY + 0.15, 0);
     const heap = new THREE.Group();
-    const lump = this.lumpGeo || (this.lumpGeo = hayClumpGeometry(0.17, 30));
-    for (const [x, y, z, k] of [[0, 0, 0, 1.25], [0.05, 0.06, 0.2, 0.9], [-0.05, 0.05, -0.2, 0.95], [0.06, 0.12, -0.02, 0.85], [-0.07, 0.1, 0.12, 0.8], [0.02, 0.0, -0.3, 0.7], [0, 0.02, 0.3, 0.7]]) {
+    const lump = this.lumpGeo || (this.lumpGeo = hayClumpGeometry(0.15, 30));
+    for (const [x, y, z, k] of [[0, 0.06, 0, 1.15], [0.05, 0.1, 0.17, 0.85], [-0.05, 0.08, -0.17, 0.9], [0.05, 0.16, -0.02, 0.8], [-0.06, 0.14, 0.1, 0.75], [0.02, 0.05, -0.24, 0.7], [0, 0.06, 0.24, 0.7]]) {
       const l = new THREE.Mesh(lump, hayClumpMaterial());
       l.position.set(x, y, z); l.scale.set(k, k * 0.7, k);
       l.rotation.set(x * 9, z * 7, y * 5);
       heap.add(l);
     }
-    // торчащие соломинки из кучи
-    const strawGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.22, 3);
-    const strawMat = new THREE.MeshLambertMaterial({ color: 0xf0d070 });
-    for (let i = 0; i < 18; i++) {
-      const st = new THREE.Mesh(strawGeo, strawMat);
-      st.position.set((Math.random() - 0.5) * 0.3, 0.12 + Math.random() * 0.06, (Math.random() - 0.5) * 0.65);
-      st.rotation.set((Math.random() - 0.5) * 2, Math.random() * 3, (Math.random() - 0.5) * 2);
-      heap.add(st);
-    }
-    heap.position.set(-0.57, 0.78, 0);
+    heap.position.set(BX, BY, 0);
     g.add(heap);
-    // выхлопная труба
-    add(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8), m.dark, 0.42, 0.98, 0.24);
-    add(new THREE.CylinderGeometry(0.045, 0.035, 0.05, 8), m.dark, 0.42, 1.2, 0.24);
-    // фары
-    for (const z of [0.24, -0.24]) add(new THREE.BoxGeometry(0.03, 0.08, 0.12), m.light, 0.6, 0.62, z);
-    const headGlow = [];
-    for (const z of [0.24, -0.24]) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex || (this.glowTex = glowTexture()), color: 0xfff0c0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-      sp.position.set(0.66, 0.62, z); sp.scale.set(0.7, 0.7, 1);
-      g.add(sp); headGlow.push(sp);
-    }
-    // ротор-подборщик на рычагах
+    // подборщик: рычаги от рамы, кожух и барабан с зубьями
     const rotor = new THREE.Group();
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1.0, 12), m.dark); drum.rotation.x = Math.PI / 2;
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.94, 14), m.dark); drum.rotation.x = Math.PI / 2;
     rotor.add(drum);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       for (let j = -2; j <= 2; j++) {
-        const tine = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.16, 0.025), m.steel);
-        tine.position.set(Math.cos(a) * 0.22, Math.sin(a) * 0.22, j * 0.2 + (i % 2) * 0.1 - 0.05);
+        const tine = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.02), m.steel);
+        tine.position.set(Math.cos(a) * 0.2, Math.sin(a) * 0.2, j * 0.19 + (i % 2) * 0.09 - 0.045);
         tine.rotation.z = a - Math.PI / 2;
         rotor.add(tine);
       }
     }
-    rotor.position.set(0.82, 0.3, 0);
-    for (const z of [0.47, -0.47]) add(new THREE.BoxGeometry(0.4, 0.05, 0.04), m.body, 0.66, 0.38, z, 0, 0, 0.35);
-    add(new THREE.BoxGeometry(0.1, 0.12, 1.06), m.body, 0.82, 0.47, 0); // кожух ротора
-    // колёса: большие задние, малые передние; шина + обод + ступица
+    const RX = 0.78, RY = 0.26;
+    rotor.position.set(RX, RY, 0);
+    for (const z of [0.5, -0.5]) {
+      const A = new THREE.Vector3(0.5, FRAME_Y, z * 0.56), B = new THREE.Vector3(RX, RY, z);
+      const d = B.clone().sub(A);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.05, d.length(), 0.04), m.body);
+      arm.position.copy(A).add(B).multiplyScalar(0.5); arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+      g.add(arm);
+      add(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 10), m.dark, RX, RY, z, Math.PI / 2);   // подшипник
+    }
+    const hoodG = new THREE.CylinderGeometry(0.27, 0.27, 1.04, 16, 1, true, 0, Math.PI);
+    hoodG.rotateX(Math.PI / 2); hoodG.rotateZ(Math.PI / 2); // ось вдоль Z, половина — сверху
+    add(hoodG, new THREE.MeshLambertMaterial({ color: 0xf07a1a, side: THREE.DoubleSide }), RX, RY, 0); // кожух барабана
+    // колёса: шина + диск + ступица; задние большие с крыльями
     const wheels = [];
     const wheel = (x, z, r, w) => {
       const wg = new THREE.Group();
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 16), m.tire); tire.rotation.x = Math.PI / 2;
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.6, r * 0.6, w + 0.01, 12), m.rim); rim.rotation.x = Math.PI / 2;
-      const hub = new THREE.Mesh(new THREE.BoxGeometry(r * 0.9, 0.04, w + 0.03), m.dark);
-      wg.add(tire, rim, hub);
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(r * 0.78, r * 0.24, 8, 20), m.tire);
+      const tread = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 20, 1, true), m.tire); tread.rotation.x = Math.PI / 2;
+      const rimD = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.58, r * 0.58, w * 0.7, 14), m.rim); rimD.rotation.x = Math.PI / 2;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.18, r * 0.18, w * 0.9, 8), m.dark); hub.rotation.x = Math.PI / 2;
+      for (let i = 0; i < 4; i++) { const bolt = new THREE.Mesh(new THREE.BoxGeometry(r * 0.08, r * 0.08, w * 0.75), m.dark); const a = i * Math.PI / 2; bolt.position.set(Math.cos(a) * r * 0.35, Math.sin(a) * r * 0.35, 0); wg.add(bolt); }
+      tire.scale.z = w / (r * 0.48);
+      wg.add(tire, tread, rimD, hub);
       wg.position.set(x, r, z);
       g.add(wg); wheels.push(wg);
     };
-    for (const z of [0.44, -0.44]) { wheel(-0.42, z, 0.3, 0.2); wheel(0.38, z, 0.2, 0.16); }
+    for (const z of [0.42, -0.42]) {
+      wheel(AXR, z, RR, 0.18); wheel(AXF, z * 0.94, FR, 0.14);
+      const fg = new THREE.CylinderGeometry(RR + 0.06, RR + 0.06, 0.22, 16, 1, true, -Math.PI / 2, Math.PI);
+      fg.rotateX(-Math.PI / 2); // ось вдоль Z, дуга — сверху
+      add(fg, this.fenderMat || (this.fenderMat = new THREE.MeshLambertMaterial({ color: 0xf07a1a, side: THREE.DoubleSide })), AXR, RR, z); // крыло
+    }
     g.add(rotor);
     g.add(makeBlob(1.9, 1.3)); // пятно тени под машиной
     const ps = this.parkSpot(dock);
     g.position.set(ps.x, 0, ps.z);
     this.scene.add(g);
+    // фары (свечение ночью)
+    const headGlow = [];
+    for (const z of [0.2, -0.2]) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex || (this.glowTex = glowTexture()), color: 0xfff0c0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      sp.position.set(0.56, FRAME_Y + 0.22, z); sp.scale.set(0.6, 0.6, 1);
+      g.add(sp); headGlow.push(sp);
+    }
     const smoke = [];
     if (!this.smokeTex) this.smokeTex = smokeTexture();
     for (let i = 0; i < 4; i++) {
@@ -824,18 +977,25 @@ export class Buildings {
       if (c.pending > 0 && this.entryFree(c)) {
         const h = Math.min(BUNDLE, c.pending);
         c.pending -= h;
-        c.items.push({ p: 0, hay: h });
+        c.items.push({ p: 0, hay: h, p0: 0, ox: 0, oz: 0 });
       }
-      const [dx, dz] = DIRS[c.dir];
+      const step = this.speed * dt / pathLength(c);
+      const endP = c.toSeller ? 1.14 : 1; // в скупку тюк заезжает в окно
       for (let i = 0; i < c.items.length; i++) {
         const it = c.items[i];
         if (i === 0) {
-          it.p += this.speed * dt;
-          if (it.p >= 1) {
+          it.p += step;
+          if (it.p >= endP) {
+            const [dx, dz] = DIRS[c.dir];
             const next = this.at(c.x + dx, c.z + dz);
             if (next && next.type === 'conveyor' && next !== c && this.entryFree(next)) {
               c.items.shift(); i--;
-              it.p = Math.min(0.2, it.p - 1);
+              // плавный переход: запоминаем сдвиг между концом этой ленты и началом следующей
+              itemPose(c, 1, _p);
+              const ex = _p.x, ez = _p.z;
+              it.p = Math.min(0.2, it.p - 1); it.p0 = it.p;
+              itemPose(next, it.p, _p);
+              it.ox = ex - _p.x; it.oz = ez - _p.z;
               next.items.push(it);
               continue;
             } else if (next && next.type === 'seller') {
@@ -844,16 +1004,18 @@ export class Buildings {
               this.onSell && this.onSell(it.hay, next);
               continue;
             }
-            it.p = 1;
+            it.p = Math.min(it.p, 1);
           }
         } else {
-          it.p = Math.min(it.p + this.speed * dt, c.items[i - 1].p - 0.5);
+          it.p = Math.min(it.p + step, c.items[i - 1].p - 0.5);
         }
       }
       for (const it of c.items) {
         if (n >= MAX_ITEMS) break;
-        _p.set(c.x + dx * (it.p - 0.5), BELT_Y, c.z + dz * (it.p - 0.5));
-        _q.setFromAxisAngle(_up, -c.dir * Math.PI / 2);
+        const yaw = itemPose(c, it.p, _p);
+        const k = Math.max(0, 1 - (it.p - (it.p0 || 0)) / 0.35);
+        if (k > 0) { _p.x += (it.ox || 0) * k; _p.z += (it.oz || 0) * k; }
+        _q.setFromAxisAngle(_up, -yaw);
         _s.setScalar(0.6 + 0.4 * it.hay / BUNDLE);
         _m.compose(_p, _q, _s);
         this.items.setMatrixAt(n++, _m);
@@ -872,7 +1034,10 @@ export class Buildings {
       if (out && d.store > 0 && this.entryFree(out)) {
         const h = Math.min(BUNDLE, d.store);
         d.store -= h;
-        out.items.push({ p: 0, hay: h });
+        // тюк соскальзывает с жёлоба: начальный сдвиг — от гаража к точке входа на ленту
+        itemPose(out, 0, _p);
+        const sx = d.cx + (out.x - d.x) * 0.62, sz = d.cz + (out.z - d.z) * 0.62;
+        out.items.push({ p: 0, hay: h, p0: 0, ox: sx - _p.x, oz: sz - _p.z });
       }
       this.updateVehicle(d, dt);
     }
@@ -911,7 +1076,8 @@ export class Buildings {
         b.coin.rotation.y += dt * 1.6;
         b.pulse = Math.max(0, b.pulse - dt * 3);
         b.coin.scale.setScalar(1 + Math.sin(b.pulse * Math.PI) * 0.35);
-        b.coin.position.y = 0.18 + 1.35 + 1.45 + Math.sin(time * 2) * 0.05;
+        b.coin.position.y = b.coinBaseY + Math.sin(time * 2) * 0.04;
+        for (let i = 0; i < b.flaps.length; i++) b.flaps[i].rotation.x = -Math.sin(b.pulse * Math.PI) * (0.5 + 0.15 * (i % 2));
       } else if (b.type === 'scanner') {
         b.head.rotation.y += dt * 1.5;
       }
@@ -995,8 +1161,8 @@ export class Buildings {
     // куча сена в бункере растёт по мере наполнения
     const fill = Math.min(1, v.hay / cap);
     v.heap.visible = fill > 0.02;
-    v.heap.scale.set(0.6 + 0.4 * fill, 0.25 + 1.1 * fill, 0.6 + 0.4 * fill);
-    v.heap.position.y = 0.74 + 0.05 * fill;
+    v.heap.scale.set(0.65 + 0.35 * fill, 0.3 + 0.95 * fill, 0.65 + 0.35 * fill);
+    v.heap.position.y = 0.42;
     // ночью — фары и проблесковый маячок
     const night = this.night || 0;
     for (const hg of v.headGlow) hg.material.opacity = night * 0.95;
@@ -1009,7 +1175,7 @@ export class Buildings {
       if (!sp.visible) continue;
       sp.userData.t = (sp.userData.t + dt * (stalled ? 0.6 : 1.1)) % 1;
       const k = sp.userData.t;
-      sp.position.set(0.42 + Math.sin(k * 5) * 0.08 - k * 0.3, 1.25 + k * (stalled ? 1.4 : 0.8), 0.24);
+      sp.position.set(0.38 + Math.sin(k * 5) * 0.06 - k * 0.3, 1.12 + k * (stalled ? 1.4 : 0.8), 0.2);
       sp.scale.setScalar((stalled ? 0.3 : 0.15) + k * (stalled ? 0.8 : 0.4));
       sp.material.opacity = (1 - k) * (stalled ? 0.7 : 0.3);
     }

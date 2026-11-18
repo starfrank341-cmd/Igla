@@ -114,34 +114,46 @@ function makeHand(side, mats) {
 
   const _t = new THREE.Vector3(), _q = new THREE.Quaternion(), _target = new THREE.Vector3();
   // позы: 'grip' — кулак вокруг оси хвата, 'open' — расслабленная ладонь
+  // заранее считаем обе позы (раскрытая ладонь и кулак) и плавно смешиваем: k = 0 — открыта, 1 — сжата
+  const tmpE = new THREE.Euler();
+  const poses = { open: [], grip: [] };
+  for (const f of fingers) {
+    const ry = f.root.position.y - GRIP.y, rz = f.root.position.z - GRIP.z;
+    _t.set(0, rz, -ry).normalize();
+    const R = Math.max(WRAP_R, Math.hypot(ry, rz));
+    poses.grip.push({ q: new THREE.Quaternion().setFromUnitVectors(FWD, _t), a2: -(f.L[0] / R) * 1.05, a3: -(f.L[1] / R) * 1.1 });
+    poses.open.push({ q: new THREE.Quaternion().setFromEuler(tmpE.set(-0.12, side * (f.x * -2.0), 0)), a2: -0.2, a3: -0.16 });
+  }
+  _target.set(side * -0.006, GRIP.y - 0.03, GRIP.z - 0.012).sub(tRoot.position).normalize();
+  const tGrip = new THREE.Quaternion().setFromUnitVectors(FWD, _target);
+  _target.set(side * -0.45, -0.2, -1).normalize();
+  const tOpen = new THREE.Quaternion().setFromUnitVectors(FWD, _target);
   function setPose(pose) {
-    for (const f of fingers) {
-      if (pose === 'grip') {
-        // касательная к окружности хвата в точке сустава → первая фаланга; дальше сгибаем на L/R
-        const ry = f.root.position.y - GRIP.y, rz = f.root.position.z - GRIP.z;
-        _t.set(0, rz, -ry).normalize();
-        f.root.quaternion.setFromUnitVectors(FWD, _t);
-        const R = Math.max(WRAP_R, Math.hypot(ry, rz));
-        f.j2.rotation.set(-(f.L[0] / R) * 1.05, 0, 0);
-        f.j3.rotation.set(-(f.L[1] / R) * 1.1, 0, 0);
-      } else {
-        f.root.quaternion.setFromEuler(new THREE.Euler(-0.18, side * (f.x * -2.2), 0));
-        f.j2.rotation.set(-0.28, 0, 0);
-        f.j3.rotation.set(-0.22, 0, 0);
-      }
-    }
-    if (pose === 'grip') {
-      // большой палец обхватывает рукоять с другой стороны и ложится поверх указательного
-      _target.set(side * -0.006, GRIP.y - 0.03, GRIP.z - 0.012).sub(tRoot.position).normalize();
-      tRoot.quaternion.setFromUnitVectors(FWD, _target);
-      tJ.rotation.set(-0.35, side * 0.5, 0);
-    } else {
-      _target.set(side * -0.4, -0.15, -1).normalize();
-      tRoot.quaternion.setFromUnitVectors(FWD, _target);
-      tJ.rotation.set(-0.15, side * 0.2, 0);
-    }
+    const k = typeof pose === 'number' ? Math.min(1, Math.max(0, pose)) : (pose === 'grip' ? 1 : 0);
+    fingers.forEach((f, i) => {
+      const o = poses.open[i], g = poses.grip[i];
+      f.root.quaternion.slerpQuaternions(o.q, g.q, k);
+      f.j2.rotation.set(o.a2 + (g.a2 - o.a2) * k, 0, 0);
+      f.j3.rotation.set(o.a3 + (g.a3 - o.a3) * k, 0, 0);
+    });
+    tRoot.quaternion.slerpQuaternions(tOpen, tGrip, k);
+    tJ.rotation.set(-0.15 - 0.2 * k, side * (0.2 + 0.3 * k), 0);
   }
   return { hand, setPose };
+}
+
+export const UPPER_LEN = 0.3, FORE_LEN = 0.34;
+
+// плечевая часть руки: от локтя (0,0,0) к плечу вдоль +Z; на локте — шарнир-сустав в рукаве
+function makeUpperArm(mats) {
+  const g = new THREE.Group();
+  const sl = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.056, UPPER_LEN, 14, 1, true), mats.shirt);
+  sl.rotation.x = Math.PI / 2; sl.position.z = UPPER_LEN / 2; sl.scale.set(1, 1, 0.9);
+  const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.049, 14, 10), mats.shirt);
+  elbow.scale.set(1, 0.9, 1);
+  for (let i = 0; i < 2; i++) { const f = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.004, 4, 14), mats.shirt); f.position.z = 0.08 + i * 0.09; g.add(f); }
+  g.add(sl, elbow);
+  return g;
 }
 
 // предплечье с рукавом (идёт от запястья назад, к камере: +z)
@@ -183,24 +195,20 @@ export function makeHands(skinColor = 0xf0bf98) {
   };
   mats.cuff = new THREE.MeshLambertMaterial({ map: mats.shirt.map, color: 0xdddddd });
 
-  // правая рука: предплечье → запястье (поворот кисти под инструмент) → кисть + точка хвата
-  const right = new THREE.Group();
-  right.add(makeForearm(1, mats, false));
-  const rWrist = new THREE.Group();
-  const rHand = makeHand(1, mats);
-  rWrist.add(rHand.hand);
-  const grip = new THREE.Group(); grip.position.copy(GRIP);
-  rWrist.add(grip);
-  right.add(rWrist);
-
-  // левая рука держит корзину за ручку
-  const left = new THREE.Group();
-  left.add(makeForearm(-1, mats, true));
-  const lWrist = new THREE.Group();
-  const lHand = makeHand(-1, mats);
-  lHand.setPose('grip');
-  lWrist.add(lHand.hand);
-  left.add(lWrist);
+  // каждая рука: плечо (верхняя часть рукава), предплечье, кисть — три независимые части,
+  // их кладёт на место решатель IK во viewmodel (плечо → локоть → запястье)
+  const arm = (side, watch) => {
+    const upper = makeUpperArm(mats);
+    const fore = makeForearm(side, mats, watch);
+    const handG = new THREE.Group();
+    const h = makeHand(side, mats);
+    handG.add(h.hand);
+    const grip = new THREE.Group(); grip.position.copy(GRIP);
+    handG.add(grip);
+    return { upper, fore, hand: handG, grip, setPose: h.setPose };
+  };
+  const R = arm(1, false), Lf = arm(-1, true);
+  Lf.setPose(1);
 
   const basket = new THREE.Group();
   const wick = new THREE.MeshLambertMaterial({ map: wickerTexture(), side: THREE.DoubleSide });
@@ -218,7 +226,7 @@ export function makeHands(skinColor = 0xf0bf98) {
   basketPivot.position.copy(GRIP);
   basket.position.set(0, -0.115, 0);
   basketPivot.add(basket);
-  lWrist.add(basketPivot);
+  Lf.hand.add(basketPivot);
 
-  return { right, rWrist, grip, setRightPose: rHand.setPose, left, lWrist, basket, basketPivot };
+  return { R, L: Lf, basket, basketPivot, UPPER: UPPER_LEN, FORE: FORE_LEN };
 }

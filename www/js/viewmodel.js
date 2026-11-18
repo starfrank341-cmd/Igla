@@ -6,12 +6,51 @@ import { makeHands } from './hands.js';
 
 const M = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _eb = new THREE.Euler();
+const _d = new THREE.Vector3(), _v = new THREE.Vector3(), _e = new THREE.Vector3(), _w = new THREE.Vector3(), _sh = new THREE.Vector3();
+const _hq = new THREE.Quaternion(), _eu = new THREE.Euler(), _m = new THREE.Matrix4(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
+const _poleR = new THREE.Vector3(1, -0.25, 0.2).normalize(), _poleL = new THREE.Vector3(-1, -0.25, 0.2).normalize();
+const UPV = new THREE.Vector3(0, 1, 0);
+const _qArm = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15, 0.25, 0));
+
+// поставить часть руки: начало в A, локальная +Z смотрит на B, «верх» — по возможности вверх
+function placeAlong(obj, A, B) {
+  _z.subVectors(B, A).normalize();
+  _x.crossVectors(UPV, _z);
+  if (_x.lengthSq() < 1e-6) _x.set(1, 0, 0);
+  _x.normalize();
+  _y.crossVectors(_z, _x);
+  _m.makeBasis(_x, _y, _z);
+  obj.position.copy(A);
+  obj.quaternion.setFromRotationMatrix(_m);
+}
+
+const S = x => Math.sin(Math.min(1, Math.max(0, x)) * Math.PI);  // горб 0→1→0
+const NONE = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0, grip: 0 };
+// Позы правой кисти: w — запястье в пространстве камеры, r — поворот кисти (Euler YXZ),
+// anim(k, time) — смещение во время действия (k: 0→1). -π/2 по Z — «большим пальцем вверх».
+const POSES = {
+  hand: { w: [0.33, -0.21, -0.58], r: [0.05, 0, 0], dur: 0.45,
+    anim: k => k >= 1 ? NONE : { dx: -0.03 * S(k), dy: 0.06 * S(k), dz: -0.16 * S(k), rx: -0.35 * S(k), ry: 0, rz: 0, grip: S(k * 1.3) } },
+  shovel: { w: [0.33, -0.21, -0.56], r: [-1.0, 0.15, -Math.PI / 2], dur: 0.75,
+    // тычок вилами вперёд-вниз, затем подъём с сеном
+    anim: k => {
+      if (k >= 1) return NONE;
+      const thrust = S(k / 0.55), lift = S((k - 0.35) / 0.65);
+      return { dx: -0.04 * thrust, dy: -0.06 * thrust + 0.06 * lift, dz: -0.18 * thrust - 0.03 * lift, rx: -1.0 * thrust + 0.3 * lift, ry: 0.1 * thrust, rz: 0, grip: 0 };
+    } },
+  detector: { w: [0.32, -0.23, -0.56], r: [0.8, 0.1, -Math.PI / 2], dur: 0.4,
+    // постоянно водит катушкой из стороны в сторону
+    anim: (k, t) => ({ dx: Math.sin(t * 1.7) * 0.03, dy: k < 1 ? -0.03 * S(k) : 0, dz: k < 1 ? -0.06 * S(k) : 0, rx: 0, ry: Math.sin(t * 1.7) * 0.22, rz: 0, grip: 0 }) },
+  magnet: { w: [0.32, -0.2, -0.56], r: [-0.55, 0.15, -Math.PI / 2], dur: 0.5,
+    anim: k => k >= 1 ? NONE : { dx: -0.03 * S(k), dy: 0.04 * S(k), dz: -0.17 * S(k), rx: -0.3 * S(k), ry: 0, rz: 0, grip: 0 } },
+  lighter: { w: [0.31, -0.2, -0.55], r: [-0.4, 0.2, -Math.PI / 2], dur: 0.5,
+    anim: k => k >= 1 ? NONE : { dx: -0.04 * S(k), dy: 0.05 * S(k), dz: -0.15 * S(k), rx: -0.25 * S(k), ry: 0, rz: 0, grip: 0 } },
+};
 
 export class ViewModel {
   constructor() {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.01, 10);
-    this.ax = 0.27; this.lx = -0.3; this.ay = -0.24;
     this.hemi = new THREE.HemisphereLight(0xeef6ff, 0x4a5a30, 1.6);
     this.scene.add(this.hemi);
     const d = new THREE.DirectionalLight(0xfff0d0, 2.2);
@@ -22,23 +61,19 @@ export class ViewModel {
     this.root = new THREE.Group();
     this.scene.add(this.root);
 
-    // руки с настоящим хватом (hands.js): инструмент всегда проходит через кулак
+    // руки с суставами (hands.js): плечо → локоть → запястье, положение локтя считает IK
     const hands = makeHands();
     this.hands = hands;
-    this.arm = hands.right;
-    this.arm.position.set(0.27, -0.24, -0.6);
-    this.arm.rotation.set(0.15, 0.25, 0);
-    this.root.add(this.arm);
-    this.grip = hands.grip;
-
-    this.left = hands.left;
-    this.left.position.set(-0.3, -0.2, -0.56);
-    this.left.rotation.set(0.42, -0.3, 0.1);
-    this.root.add(this.left);
+    for (const part of [hands.R.upper, hands.R.fore, hands.R.hand, hands.L.upper, hands.L.fore, hands.L.hand]) this.root.add(part);
+    this.grip = hands.R.grip;
     // сено в корзине
     this.hay = new THREE.Mesh(hayClumpGeometry(0.066, 34), hayClumpMaterial());
     this.hay.position.set(0, 0.02, 0);
     hands.basket.add(this.hay);
+    this.sx = 1;              // масштаб по ширине экрана
+    this.act = null;          // текущее действие инструментом {t, dur}
+    this.poseK = 0.2;         // сжатие пальцев правой руки
+    this.POSES = POSES;
 
     this.tools = {};
     this.tool = null;
@@ -112,23 +147,14 @@ export class ViewModel {
     if (this.tool === id) return;
     this.tool = id;
     this.grip.clear();
-    // поза кисти: [наклон вперёд/назад, поворот, вращение кисти]. -π/2 — «большим пальцем вверх»
-    const POSES = {
-      hand:     { pose: 'open', wrist: [0.05, 0, 0] },
-      shovel:   { pose: 'grip', wrist: [-1.0, 0.15, -Math.PI / 2] },
-      detector: { pose: 'grip', wrist: [0.8, 0.1, -Math.PI / 2] },
-      magnet:   { pose: 'grip', wrist: [-0.55, 0.15, -Math.PI / 2] },
-      lighter:  { pose: 'grip', wrist: [-0.4, 0.2, -Math.PI / 2] },
-    };
-    const p = POSES[id] || POSES.hand;
-    this.hands.setRightPose(p.pose);
-    this.hands.rWrist.rotation.set(p.wrist[0], p.wrist[1], p.wrist[2]);
-    if (id === 'hand' || !POSES[id]) return;
+    this.act = null;
+    if (!POSES[id] || id === 'hand') return;
     if (!this.tools[id]) this.tools[id] = this.makeTool(id);
     this.grip.add(this.tools[id]);
   }
 
-  grab() { this.swing = 1; }
+  // действие инструментом (тап): у каждого инструмента своё движение
+  grab() { this.act = { t: 0, dur: (POSES[this.tool] || POSES.hand).dur }; }
 
   // руки освещены так же, как мир: ночью темнее и с голубым оттенком
   setDaylight(k) {
@@ -139,28 +165,62 @@ export class ViewModel {
 
   resize(aspect) {
     this.camera.aspect = aspect;
-    this.camera.fov = aspect < 1 ? 90 : 70; // на узком экране руки меньше
+    this.camera.fov = aspect < 1 ? 90 : 70;
     this.camera.updateProjectionMatrix();
-    this.ay = aspect < 1 ? -0.4 : -0.215;
-    this.left.position.y = aspect < 1 ? -0.38 : -0.2;
-    // в портретной ориентации экран узкий — придвигаем руки к центру
+    // на узком экране сдвигаем руки к центру
     const hw = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * aspect * 0.6;
-    this.ax = Math.min(0.37, hw * 0.72);
-    this.lx = -Math.min(0.39, hw * 0.8);
-    this.left.position.x = this.lx;
+    this.sx = Math.min(1, hw / 0.5);
+  }
+
+  // двухзвенный IK: плечо S, запястье W → локоть E (сгибается в сторону pole)
+  solveArm(arm, S, W, pole, handQ) {
+    const L1 = this.hands.UPPER, L2 = this.hands.FORE;
+    _d.subVectors(W, S);
+    let d = _d.length();
+    const dMax = L1 + L2 - 0.005, dMin = Math.abs(L1 - L2) + 0.02;
+    if (d > dMax) { _d.multiplyScalar(dMax / d); W.copy(S).add(_d); d = dMax; }
+    if (d < dMin) { _d.multiplyScalar(dMin / d); W.copy(S).add(_d); d = dMin; }
+    const u = _d.normalize();
+    const a = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+    _v.copy(pole).addScaledVector(u, -pole.dot(u)).normalize();
+    _e.copy(S).addScaledVector(u, a).addScaledVector(_v, h);
+    // плечевая часть: начало в локте, +Z смотрит на плечо
+    placeAlong(arm.upper, _e, S);
+    placeAlong(arm.fore, W, _e);
+    arm.hand.position.copy(W);
+    arm.hand.quaternion.copy(handQ);
   }
 
   update(dt, time, moving, basketFill, detStrength = 0) {
     this.bobT += dt * (moving ? 9 : 2);
     const amp = moving ? 1 : 0.25;
-    this.root.position.set(Math.cos(this.bobT * 0.5) * 0.012 * amp, Math.abs(Math.sin(this.bobT * 0.5)) * 0.014 * amp, 0);
-    this.swing = Math.max(0, this.swing - dt * 4);
-    const s = Math.sin(this.swing * Math.PI);
-    this.arm.position.set(this.ax - s * 0.08, this.ay + s * 0.06, -0.6 - s * 0.18);
-    this.arm.rotation.x = 0.15 - s * 0.6;
-    // корзина висит вертикально на ручке и слегка раскачивается при ходьбе
+    const bx = Math.cos(this.bobT * 0.5) * 0.012 * amp, by = Math.abs(Math.sin(this.bobT * 0.5)) * 0.014 * amp;
+    const P = POSES[this.tool] || POSES.hand;
+    // ход действия 0..1
+    let k = 1;
+    if (this.act) { if (!this.act.freeze) this.act.t += dt; k = Math.min(1, this.act.t / this.act.dur); if (k >= 1) this.act = null; }
+    const anim = this.act ? P.anim(k, time) : P.anim(1, time);
+    // правая рука
+    _w.set(P.w[0] * this.sx + anim.dx, P.w[1] + anim.dy, P.w[2] + anim.dz);
+    _w.x += bx; _w.y += by;
+    // поворот кисти = (сдвиг действия, в осях камеры) × (базовый наклон руки) × (поза под инструмент)
+    _qa.setFromEuler(_eu.set(anim.rx, anim.ry, anim.rz, 'XYZ'));
+    _hq.copy(_qa).multiply(_qArm).multiply(_qb.setFromEuler(_eu.set(P.r[0], P.r[1], P.r[2], 'XYZ')));
+    _sh.set(0.4 * this.sx, -0.38, -0.12);
+    this.solveArm(this.hands.R, _sh, _w, _poleR, _hq);
+    // пальцы: инструмент — кулак; рука — расслаблена, сжимается при хвате
+    const wantK = this.tool === 'hand' || !this.tools[this.tool] ? 0.15 + 0.8 * (anim.grip || 0) : 1;
+    this.poseK += (wantK - this.poseK) * Math.min(1, dt * 18);
+    this.hands.R.setPose(this.poseK);
+    // левая рука с корзиной: чуть покачивается при ходьбе
+    _w.set(-0.33 * this.sx + bx * 0.6, -0.2 + by * 0.8, -0.56);
+    _hq.setFromEuler(_eu.set(0.42, -0.3, 0.1, 'XYZ'));
+    _sh.set(-0.4 * this.sx, -0.38, -0.12);
+    this.solveArm(this.hands.L, _sh, _w, _poleL, _hq);
+    // корзина висит вертикально на ручке и раскачивается
     this.root.updateMatrixWorld(true);
-    this.hands.lWrist.getWorldQuaternion(_qa);
+    this.hands.L.hand.getWorldQuaternion(_qa);
     _qb.setFromEuler(_eb.set(Math.sin(this.bobT * 0.5) * 0.1 * amp, 0, Math.cos(this.bobT * 0.5) * 0.08 * amp));
     this.hands.basketPivot.quaternion.copy(_qa.invert()).multiply(_qb);
     // катушка металлоискателя — параллельно земле

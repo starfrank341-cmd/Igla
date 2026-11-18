@@ -184,7 +184,7 @@ const game = {
     state.tool = 'hand';
     ui.toast(type === 'demolish' ? '🧨 Наведи прицел на постройку и нажми на экран' : '🏗️ Наведи прицел на место и нажми на экран (или ✔). ⟳ — повернуть', 'info');
   },
-  buildRotate() { if (this.build) { this.build.dir = (this.build.dir + 1) & 3; sfx.pick(); } },
+  buildRotate() { if (this.build) { this.build.dir = (this.build.dir + 1) & 3; this.build.manual = true; sfx.pick(); } },
   buildCancel() { this.build = null; buildings.setGhost(null); },
   buildConfirm() {
     const b = this.build;
@@ -631,6 +631,7 @@ function useToolOnHay(id, point) {
       state.hasLighter = false;
       state.tool = 'hand';
       stack.ignite(point);
+      vm.grab();
       sfx.fire();
       ui.toast('🔥 Стог горит!', 'warn');
       return;
@@ -640,6 +641,7 @@ function useToolOnHay(id, point) {
       const r = up('magnet');
       fx.ring(point, r, 0x66aaff);
       sfx.magnet();
+      vm.grab();
       const c = needles.pullInRadius(point, r);
       game.cooldowns.magnet = time + COOLDOWNS.magnet;
       ui.toast(c ? `🧲 Магнит вытянул игл: ${c}!` : '🧲 Рядом с этим местом игл нет', c ? 'good' : 'info');
@@ -762,8 +764,24 @@ function aimBuild() {
   if (!ray.intersectPlane(groundPlane, tmpV)) return;
   if (tmpV.distanceTo(player.pos) > 25) return;
   const s = BUILDINGS[b.type].size;
-  b.x = Math.round(tmpV.x - (s - 1) / 2);
-  b.z = Math.round(tmpV.z - (s - 1) / 2);
+  const nx = Math.round(tmpV.x - (s - 1) / 2), nz = Math.round(tmpV.z - (s - 1) / 2);
+  if (nx !== b.x || nz !== b.z) { b.x = nx; b.z = nz; b.manual = false; }
+  // конвейер сам продолжает линию: если в эту клетку смотрит конец ленты — то же направление,
+  // а если рядом скупка — поворачиваем к ней (пока игрок не повернул вручную)
+  if (b.type === 'conveyor' && !b.manual) {
+    let dir = -1;
+    for (let d = 0; d < 4; d++) {
+      const [dx, dz] = DIRS[d];
+      const n = buildings.at(b.x - dx, b.z - dz);
+      if (n && n.type === 'conveyor' && n.dir === d) { dir = d; break; }
+    }
+    for (let d = 0; d < 4 && dir < 0; d++) {
+      const [dx, dz] = DIRS[d];
+      const n = buildings.at(b.x + dx, b.z + dz);
+      if (n && n.type === 'seller') dir = d;
+    }
+    if (dir >= 0) b.dir = dir;
+  }
 }
 
 // ---------- эффекты ----------
@@ -1009,4 +1027,4 @@ addEventListener('pointerdown', function goLandscape() {
   }
 }, { once: false });
 addEventListener('pagehide', () => game.save());
-if (!STORE) { window.__game = game; window.__controls = controls; }
+if (!STORE) { window.__game = game; window.__controls = controls; window.__vm = vm; }
