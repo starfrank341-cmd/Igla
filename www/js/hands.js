@@ -1,7 +1,16 @@
-// Детальные руки фермера для вида от первого лица:
-// рукав рубашки в клетку с манжетой, кисть с ладонью, пальцы из фаланг с ногтями, часы на левой руке,
-// плетёная корзина с ручкой.
+// Руки фермера для вида от первого лица с настоящим хватом.
+//
+// Устройство кисти (локальные координаты кисти): запястье в (0,0,0), пальцы вытянуты вдоль -z,
+// тыльная сторона смотрит вверх (+y), ладонь вниз. Под ладонью у основания пальцев — ОСЬ ХВАТА:
+// линия, параллельная X, через точку GRIP. В позе «хват» каждый палец — цепочка из 3 фаланг,
+// которые укладываются по окружности вокруг этой оси (обхватывают рукоять), большой палец ложится
+// поверх пальцев. Инструменты строятся так, что их рукоять идёт вдоль X через GRIP — поэтому они
+// всегда оказываются ровно внутри кулака.
 import * as THREE from '../vendor/three.module.min.js';
+
+export const GRIP = new THREE.Vector3(0, -0.027, -0.061); // центр рукояти в кулаке
+const WRAP_R = 0.026;                                     // радиус, по которому идут пальцы вокруг рукояти
+const FWD = new THREE.Vector3(0, 0, -1);
 
 function canvasTex(w, h, draw, rx = 1, ry = 1) {
   const c = document.createElement('canvas');
@@ -14,7 +23,6 @@ function canvasTex(w, h, draw, rx = 1, ry = 1) {
   return t;
 }
 
-// фланелевая клетка
 function plaidTexture() {
   return canvasTex(64, 64, (g, w) => {
     g.fillStyle = '#b8302a'; g.fillRect(0, 0, w, w);
@@ -25,7 +33,6 @@ function plaidTexture() {
   }, 2, 3);
 }
 
-// плетёная лоза
 function wickerTexture() {
   return canvasTex(64, 32, (g, w, h) => {
     g.fillStyle = '#6e4420'; g.fillRect(0, 0, w, h);
@@ -41,117 +48,177 @@ function wickerTexture() {
   }, 4, 1);
 }
 
+// фаланга длиной L (от сустава до сустава) вдоль -z
+const segCache = new Map();
+function segGeo(r, L) {
+  const k = r + ':' + L;
+  if (!segCache.has(k)) { const g = new THREE.CapsuleGeometry(r, L, 3, 8); g.rotateX(Math.PI / 2); g.translate(0, 0, -L / 2); segCache.set(k, g); }
+  return segCache.get(k);
+}
+
+// Кисть. side: 1 — правая, -1 — левая (зеркально по X).
+function makeHand(side, mats) {
+  const { skin, nail } = mats;
+  const hand = new THREE.Group();
+  // ладонь — скруглённый брусок
+  const palmG = new THREE.BoxGeometry(0.072, 0.026, 0.078, 3, 1, 3);
+  const P = palmG.attributes.position;
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), z = P.getZ(i);
+    P.setY(i, P.getY(i) * (1 - 0.3 * (x * x) / 0.0013));
+    P.setX(i, x * (1 - 0.1 * Math.abs(z + 0.039) / 0.078));
+  }
+  palmG.computeVertexNormals();
+  const palm = new THREE.Mesh(palmG, skin);
+  palm.position.z = -0.039;
+  hand.add(palm);
+  // подушечка у большого пальца
+  const pad = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), skin);
+  pad.position.set(side * -0.024, -0.008, -0.022); pad.scale.set(1, 0.8, 1.4);
+  hand.add(pad);
+  // запястье
+  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.03, 0.04, 14), skin);
+  wrist.rotation.x = Math.PI / 2; wrist.position.z = 0.012; wrist.scale.set(1.2, 1, 0.78);
+  hand.add(wrist);
+
+  // пальцы: указательный → мизинец
+  const fingers = [];
+  const spec = [[0.95, 0.0088], [1.05, 0.0088], [1.0, 0.0084], [0.82, 0.0076]];
+  for (let i = 0; i < 4; i++) {
+    const [len, r] = spec[i];
+    const x = side * (-0.0255 + i * 0.017);
+    const knuckle = new THREE.Mesh(new THREE.SphereGeometry(r * 1.15, 8, 6), skin);
+    knuckle.position.set(x, 0.002, -0.077);
+    hand.add(knuckle);
+    const L = [0.029 * len, 0.021 * len, 0.016 * len];
+    const root = new THREE.Group(); root.position.set(x, -0.002, -0.078);
+    const j2 = new THREE.Group(); j2.position.z = -L[0];
+    const j3 = new THREE.Group(); j3.position.z = -L[1];
+    root.add(new THREE.Mesh(segGeo(r, L[0]), skin));
+    j2.add(new THREE.Mesh(segGeo(r * 0.94, L[1]), skin));
+    j3.add(new THREE.Mesh(segGeo(r * 0.88, L[2]), skin));
+    const n = new THREE.Mesh(new THREE.BoxGeometry(r * 1.3, 0.003, L[2] * 0.6), nail);
+    n.position.set(0, r * 0.75, -L[2] * 0.62);
+    j3.add(n);
+    j2.add(j3); root.add(j2); hand.add(root);
+    fingers.push({ root, j2, j3, L, x });
+  }
+  // большой палец: две фаланги
+  const tRoot = new THREE.Group(); tRoot.position.set(side * -0.035, -0.008, -0.03);
+  const tJ = new THREE.Group(); tJ.position.z = -0.03;
+  tRoot.add(new THREE.Mesh(segGeo(0.0105, 0.03), skin));
+  tJ.add(new THREE.Mesh(segGeo(0.0095, 0.024), skin));
+  const tn = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.003, 0.012), nail); tn.position.set(0, 0.009, -0.016);
+  tJ.add(tn);
+  tRoot.add(tJ); hand.add(tRoot);
+
+  const _t = new THREE.Vector3(), _q = new THREE.Quaternion(), _target = new THREE.Vector3();
+  // позы: 'grip' — кулак вокруг оси хвата, 'open' — расслабленная ладонь
+  function setPose(pose) {
+    for (const f of fingers) {
+      if (pose === 'grip') {
+        // касательная к окружности хвата в точке сустава → первая фаланга; дальше сгибаем на L/R
+        const ry = f.root.position.y - GRIP.y, rz = f.root.position.z - GRIP.z;
+        _t.set(0, rz, -ry).normalize();
+        f.root.quaternion.setFromUnitVectors(FWD, _t);
+        const R = Math.max(WRAP_R, Math.hypot(ry, rz));
+        f.j2.rotation.set(-(f.L[0] / R) * 1.05, 0, 0);
+        f.j3.rotation.set(-(f.L[1] / R) * 1.1, 0, 0);
+      } else {
+        f.root.quaternion.setFromEuler(new THREE.Euler(-0.18, side * (f.x * -2.2), 0));
+        f.j2.rotation.set(-0.28, 0, 0);
+        f.j3.rotation.set(-0.22, 0, 0);
+      }
+    }
+    if (pose === 'grip') {
+      // большой палец обхватывает рукоять с другой стороны и ложится поверх указательного
+      _target.set(side * -0.006, GRIP.y - 0.03, GRIP.z - 0.012).sub(tRoot.position).normalize();
+      tRoot.quaternion.setFromUnitVectors(FWD, _target);
+      tJ.rotation.set(-0.35, side * 0.5, 0);
+    } else {
+      _target.set(side * -0.4, -0.15, -1).normalize();
+      tRoot.quaternion.setFromUnitVectors(FWD, _target);
+      tJ.rotation.set(-0.15, side * 0.2, 0);
+    }
+  }
+  return { hand, setPose };
+}
+
+// предплечье с рукавом (идёт от запястья назад, к камере: +z)
+function makeForearm(side, mats, withWatch) {
+  const { shirt, cuff, dark, metal, glass } = mats;
+  const a = new THREE.Group();
+  const sl = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.047, 0.3, 14, 1, true), shirt);
+  sl.rotation.x = Math.PI / 2; sl.position.z = 0.19; sl.scale.set(1, 1, 0.85);
+  const c = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.035, 14), cuff);
+  c.rotation.x = Math.PI / 2; c.position.z = 0.05; c.scale.set(1, 1, 0.85);
+  const btn = new THREE.Mesh(new THREE.SphereGeometry(0.005, 6, 4), metal); btn.position.set(side * 0.03, 0.025, 0.05);
+  for (let i = 0; i < 3; i++) {
+    const fold = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.004, 4, 14), shirt);
+    fold.position.z = 0.1 + i * 0.07; fold.scale.set(1, 0.85, 1);
+    a.add(fold);
+  }
+  // голая часть предплечья между манжетой и запястьем
+  const skinPart = new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.034, 0.05, 12), mats.skin);
+  skinPart.rotation.x = Math.PI / 2; skinPart.position.z = 0.02; skinPart.scale.set(1.15, 1, 0.8);
+  a.add(sl, c, btn, skinPart);
+  if (withWatch) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.016, 14, 1, true), dark);
+    band.rotation.x = Math.PI / 2; band.position.z = 0.022; band.scale.set(1.15, 1, 0.82);
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.008, 16), metal); face.position.set(0, 0.028, 0.022);
+    const gl = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.009, 16), glass); gl.position.set(0, 0.029, 0.022);
+    a.add(band, face, gl);
+  }
+  return a;
+}
+
 export function makeHands(skinColor = 0xf0bf98) {
-  const skin = new THREE.MeshLambertMaterial({ color: skinColor });
-  const nail = new THREE.MeshLambertMaterial({ color: 0xf7d6cc });
-  const shirt = new THREE.MeshLambertMaterial({ map: plaidTexture() });
-  const cuff = new THREE.MeshLambertMaterial({ map: shirt.map, color: 0xdddddd });
-  const dark = new THREE.MeshLambertMaterial({ color: 0x2a2a30 });
-  const metal = new THREE.MeshPhongMaterial({ color: 0xd0d6dc, shininess: 90, specular: 0xffffff });
-  const glass = new THREE.MeshPhongMaterial({ color: 0xf2f6fa, shininess: 120, specular: 0xffffff });
+  const mats = {
+    skin: new THREE.MeshLambertMaterial({ color: skinColor }),
+    nail: new THREE.MeshLambertMaterial({ color: 0xf7d6cc }),
+    shirt: new THREE.MeshLambertMaterial({ map: plaidTexture() }),
+    dark: new THREE.MeshLambertMaterial({ color: 0x2a2a30 }),
+    metal: new THREE.MeshPhongMaterial({ color: 0xd0d6dc, shininess: 90, specular: 0xffffff }),
+    glass: new THREE.MeshPhongMaterial({ color: 0xf2f6fa, shininess: 120, specular: 0xffffff }),
+  };
+  mats.cuff = new THREE.MeshLambertMaterial({ map: mats.shirt.map, color: 0xdddddd });
 
-  // фаланга-капсула вдоль -z, начало в (0,0,0)
-  const capsule = (r, len) => { const g = new THREE.CapsuleGeometry(r, len, 3, 8); g.rotateX(Math.PI / 2); g.translate(0, 0, -len / 2 - r * 0.5); return g; };
-  const seg1 = capsule(0.0085, 0.026), seg2 = capsule(0.0078, 0.02), seg3 = capsule(0.0072, 0.012);
-  const nailG = new THREE.BoxGeometry(0.011, 0.003, 0.009);
-
-  // палец: три фаланги с изгибом curl (радианы на сустав)
-  function finger(len, curl) {
-    const root = new THREE.Group();
-    const p1 = new THREE.Mesh(seg1, skin); p1.scale.z = len;
-    const j2 = new THREE.Group(); j2.position.z = -0.032 * len; j2.rotation.x = -curl;
-    const p2 = new THREE.Mesh(seg2, skin); p2.scale.z = len;
-    const j3 = new THREE.Group(); j3.position.z = -0.025 * len; j3.rotation.x = -curl * 0.8;
-    const p3 = new THREE.Mesh(seg3, skin);
-    const n = new THREE.Mesh(nailG, nail); n.position.set(0, 0.0062, -0.013);
-    j3.add(p3, n); j2.add(p2, j3); root.add(p1, j2);
-    root.rotation.x = -curl * 0.6;
-    return root;
-  }
-
-  // кисть: ладонь + 4 пальца + большой палец. side = 1 правая, -1 левая
-  function hand(side, curl) {
-    const h = new THREE.Group();
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.026, 0.075, 2, 1, 2), skin);
-    // скруглим ладонь: подвинем вершины к эллипсоиду
-    const P = palm.geometry.attributes.position;
-    for (let i = 0; i < P.count; i++) { const x = P.getX(i), z = P.getZ(i); P.setY(i, P.getY(i) * (1 - 0.35 * (x * x) / 0.0012)); P.setX(i, x * (1 - 0.12 * Math.abs(z) / 0.0375)); }
-    palm.geometry.computeVertexNormals();
-    palm.position.z = -0.04;
-    h.add(palm);
-    // костяшки
-    const knuckleG = new THREE.SphereGeometry(0.0095, 8, 6);
-    const lens = [0.95, 1.05, 1.0, 0.82]; // указательный → мизинец
-    for (let i = 0; i < 4; i++) {
-      const x = side * (-0.025 + i * 0.0167);
-      const k = new THREE.Mesh(knuckleG, skin); k.position.set(x, 0.004, -0.077); h.add(k);
-      const f = finger(lens[i], curl + i * 0.05);
-      f.position.set(x, 0, -0.078);
-      f.rotation.y = side * (0.06 - i * 0.04);
-      h.add(f);
-    }
-    // большой палец
-    const th = finger(0.85, curl * 0.6);
-    th.position.set(side * -0.036, -0.008, -0.03);
-    th.rotation.y = side * 0.75; th.rotation.z = side * -0.4;
-    h.add(th);
-    // запястье
-    const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.03, 0.04, 12), skin);
-    wrist.rotation.x = Math.PI / 2; wrist.position.z = 0.005; wrist.scale.set(1.15, 1, 0.8);
-    h.add(wrist);
-    return h;
-  }
-
-  // предплечье с рукавом и манжетой
-  function forearm(side, withWatch) {
-    const a = new THREE.Group();
-    const sl = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.047, 0.3, 14, 1, true), shirt);
-    sl.rotation.x = Math.PI / 2; sl.position.z = 0.17; sl.scale.set(1, 1, 0.85);
-    const slEnd = new THREE.Mesh(new THREE.CircleGeometry(0.046, 14), shirt); slEnd.position.z = 0.32;
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.035, 14), cuff);
-    c.rotation.x = Math.PI / 2; c.position.z = 0.03; c.scale.set(1, 1, 0.85);
-    const btn = new THREE.Mesh(new THREE.SphereGeometry(0.005, 6, 4), metal); btn.position.set(side * 0.03, 0.025, 0.03);
-    // складки ткани
-    for (let i = 0; i < 3; i++) {
-      const fold = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.004, 4, 14), shirt);
-      fold.position.z = 0.08 + i * 0.07; fold.scale.set(1, 0.85, 1);
-      a.add(fold);
-    }
-    a.add(sl, slEnd, c, btn);
-    if (withWatch) {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.016, 14, 1, true), dark);
-      band.rotation.x = Math.PI / 2; band.position.z = -0.004; band.scale.set(1.15, 1, 0.82);
-      const face = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.008, 16), metal); face.position.set(0, 0.028, -0.004);
-      const gl = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.009, 16), glass); gl.position.set(0, 0.029, -0.004);
-      a.add(band, face, gl);
-    }
-    return a;
-  }
-
-  // правая рука (держит инструмент)
+  // правая рука: предплечье → запястье (поворот кисти под инструмент) → кисть + точка хвата
   const right = new THREE.Group();
-  const rf = forearm(1, false);
-  const rh = hand(1, 0.95); rh.position.z = -0.01;
-  right.add(rf, rh);
-  const grip = new THREE.Group(); grip.position.set(0, -0.012, -0.075);
-  right.add(grip);
+  right.add(makeForearm(1, mats, false));
+  const rWrist = new THREE.Group();
+  const rHand = makeHand(1, mats);
+  rWrist.add(rHand.hand);
+  const grip = new THREE.Group(); grip.position.copy(GRIP);
+  rWrist.add(grip);
+  right.add(rWrist);
 
-  // левая рука с плетёной корзиной
+  // левая рука держит корзину за ручку
   const left = new THREE.Group();
-  const lf = forearm(-1, true);
-  const lh = hand(-1, 1.15); lh.position.z = -0.01;
-  left.add(lf, lh);
+  left.add(makeForearm(-1, mats, true));
+  const lWrist = new THREE.Group();
+  const lHand = makeHand(-1, mats);
+  lHand.setPose('grip');
+  lWrist.add(lHand.hand);
+  left.add(lWrist);
+
   const basket = new THREE.Group();
   const wick = new THREE.MeshLambertMaterial({ map: wickerTexture(), side: THREE.DoubleSide });
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.058, 0.08, 18, 1, true), wick);
   const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.058, 18), wick); bottom.rotation.x = -Math.PI / 2; bottom.position.y = -0.04;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.007, 6, 24), new THREE.MeshLambertMaterial({ color: 0x8a5a2b }));
+  const rimMat = new THREE.MeshLambertMaterial({ color: 0x8a5a2b });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.007, 6, 24), rimMat);
   rim.rotation.x = Math.PI / 2; rim.position.y = 0.04;
-  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.006, 6, 18, Math.PI), rim.material);
+  // ручка — дуга в плоскости XY, её верх идёт вдоль X ровно через кулак
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.01, 8, 20, Math.PI), rimMat);
   handle.position.y = 0.04;
   basket.add(body, bottom, rim, handle);
-  basket.position.set(0, -0.055, -0.11);
-  left.add(basket);
+  // корзина висит на шарнире: верх ручки (y = 0.04 + 0.075) — ровно на оси хвата левой кисти
+  const basketPivot = new THREE.Group();
+  basketPivot.position.copy(GRIP);
+  basket.position.set(0, -0.115, 0);
+  basketPivot.add(basket);
+  lWrist.add(basketPivot);
 
-  return { right, left, grip, basket };
+  return { right, rWrist, grip, setRightPose: rHand.setPose, left, lWrist, basket, basketPivot };
 }
