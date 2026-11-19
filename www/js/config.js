@@ -33,7 +33,7 @@ export const TOOLS = {
   hand:     { name: 'Рука',            icon: '✋', price: 0,    desc: 'Нажми на сено рядом — возьмёшь соломинки. Нажми на землю — пойдёшь туда.' },
   shovel:   { name: 'Вилы',            icon: '🔱', price: 150,  desc: 'Берут солому сразу из нескольких пучков.' },
   detector: { name: 'Металлоискатель', icon: '📡', price: 400,  desc: 'Пищит тем чаще, чем ближе к тебе спрятанная игла.' },
-  magnet:   { name: 'Магнит',          icon: '🧲', price: 3000, desc: 'Нажми на стог — вытянет спрятанные иглы в радиусе. Перезарядка.' },
+  magnet:   { name: 'Магнит',          icon: '🧲', price: 8000, desc: 'Нажми на стог — вытянет спрятанные иглы в радиусе. Перезарядка.' },
   lighter:  { name: 'Зажигалка',       icon: '🔥', price: null, desc: 'Выплавлена из всех игл стога. Нажми на стог, чтобы сжечь его!' },
 };
 export const TOOL_ORDER = ['hand', 'shovel', 'detector', 'magnet', 'lighter'];
@@ -53,7 +53,7 @@ export const BUNDLE = 10; // соломинок в одном тюке на ко
 // Улучшения. value(lvl) — текущее значение.
 export const UPGRADES = {
   grab:         { name: 'Хват (соломинок за раз)', icon: '✋', max: 29, base: 40,   mult: 1.42, value: l => 1 + l,             fmt: v => `${v} шт` },
-  basket:       { name: 'Корзина',            icon: '🧺', max: 30, base: 50,   mult: 1.4,  value: l => 30 + l * 25,          fmt: v => `${v} шт` },
+  basket:       { name: 'Корзина',            icon: '🧺', max: 30, base: 50,   mult: 1.4,  value: l => 30 + l * 30 + 3 * l * l, fmt: v => `${v} шт` }, // каждый уровень добавляет больше места: +33, +39, +45…
   hayPrice:     { name: 'Цена соломы',        icon: '💰', max: 30, base: 120,  mult: 1.55, value: l => 0.5 * (1 + l * 0.3),  fmt: v => `$${v.toFixed(2)} / шт` },
   walk:         { name: 'Скорость ходьбы',    icon: '👟', max: 10, base: 150,  mult: 1.6,  value: l => 4 + l * 0.5,          fmt: v => `${v.toFixed(1)} м/с` },
   conveyor:     { name: 'Скорость конвейеров',icon: '⏩', max: 15, base: 150,  mult: 1.6,  value: l => 1.2 + l * 0.3,        fmt: v => `${v.toFixed(1)} кл/с` },
@@ -63,7 +63,7 @@ export const UPGRADES = {
   harvRate:     { name: 'Аппетит сеноедов',   icon: '😋', max: 20, base: 500,  mult: 1.5,  value: l => 6 + l * 4,     req: 'harvester', fmt: v => `${v} шт/с` },
   harvCap:      { name: 'Бак сеноедов',       icon: '🛢️', max: 15, base: 500,  mult: 1.5,  value: l => 60 + l * 40,   req: 'harvester', fmt: v => `${v} шт` },
   scanner:      { name: 'Дрон-сборщик сканера', icon: '🛸', max: 10, base: 1500, mult: 1.7, value: l => l,             req: 'scanner',  fmt: v => v === 0 ? 'нет' : `ур. ${v} (${(8 / v).toFixed(1)} с)` },
-  magnet:       { name: 'Радиус магнита',     icon: '🧲', max: 10, base: 2500, mult: 1.6,  value: l => 1.5 + l * 0.35, req: 'magnet',   fmt: v => `${v.toFixed(1)} м` },
+  magnet:       { name: 'Радиус магнита',     icon: '🧲', max: 10, base: 4000, mult: 1.65, value: l => 1.2 + l * 0.28, req: 'magnet',   fmt: v => `${v.toFixed(1)} м` },
   luck:         { name: 'Удача (редкие иглы)', icon: '🍀', max: 20, base: 800,  mult: 1.65, value: l => l,                         fmt: v => `+${v * 6}%` },
 };
 
