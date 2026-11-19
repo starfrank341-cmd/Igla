@@ -45,9 +45,19 @@ export const BUILDINGS = {
   harvester: { name: MACHINE_NAME, icon: '🚜', price: 1000, priceMult: 1.6, size: 1, desc: 'Гараж с машиной: она сама разгребает стог. Поставь конвейер вплотную к гаражу с любой стороны — он подключится сам. Без конвейера машина встанет.' },
   seller:    { name: 'Скупка',     icon: '🏚️', price: 400,  size: 2, desc: 'Покупает сено. Принимает с конвейера или из корзины (нажми на неё).' },
   scanner:   { name: 'Сканер',     icon: '🛰️', price: 800,  size: 1, max: 1, desc: 'Обнаруживает выпавшие из сена иглы и подсвечивает их лучом.' },
+  bed:       { name: 'Грядка',     icon: '🌱', price: 30, priceMult: 1.06, size: 1, max: 80, desc: 'Сажай семена, поливай и собирай урожай. Растёт по-настоящему — даже когда игра закрыта. Урожай продавай в скупке.' },
   cauldron:  { name: 'Котёл',      icon: '🫕', price: 2000, size: 1, max: 1, noDemolish: true, desc: 'Переплавляет иглы. Из всех игл стога выплавляется зажигалка.' },
 };
-export const BUILD_ORDER = ['conveyor', 'harvester', 'seller', 'scanner'];
+export const BUILD_ORDER = ['conveyor', 'harvester', 'seller', 'scanner', 'bed'];
+
+// Ферма. time — секунд роста (полив: в 1.67 раза быстрее), yield — штук с грядки, price — цена штуки в скупке
+// (умножается на доход), unlock — сколько всего урожаев нужно собрать, чтобы открыть семена.
+export const CROPS = {
+  wheat:     { name: 'Пшеница',   icon: '🌾', seed: 3,  time: 90,  yield: 3, price: 3,  unlock: 0 },
+  carrot:    { name: 'Морковь',   icon: '🥕', seed: 10, time: 240, yield: 4, price: 7,  unlock: 5 },
+  sunflower: { name: 'Подсолнух', icon: '🌻', seed: 30, time: 600, yield: 3, price: 26, unlock: 20 },
+};
+export const CROP_ORDER = ['wheat', 'carrot', 'sunflower'];
 export const BUNDLE = 10; // соломинок в одном тюке на конвейере
 
 // Улучшения. value(lvl) — текущее значение.
@@ -116,6 +126,7 @@ export const QUEST_TYPES = [
   { type: 'crow',   base: 1,   step: 0,   text: () => 'Прогони ворону-воришку' },
   { type: 'golden', base: 60,  step: 20,  text: n => `Продай ${n} соломинок в «Золотой час»` },
   { type: 'chicken',base: 2,   step: 0,   text: n => `Покорми курицу ${n} раза (нажми на неё)` },
+  { type: 'harvest',base: 3,   step: 1,   text: n => `Собери урожай с грядок ${n} раз`, req: s => (s.buildings || []).some(b => b.t === 'bed') },
 ];
 
 // ---------- Достижения ----------
@@ -134,5 +145,7 @@ export const ACHIEVEMENTS = [
   { id: 'finds25',  name: 'Кладоискатель',      icon: '🗝️', ash: 2, check: s => (s.stats.finds || 0) >= 25 },
   { id: 'crows5',   name: 'Гроза ворон',        icon: '🐦', ash: 2, check: s => (s.stats.crows || 0) >= 5 },
   { id: 'streak7',  name: 'Неделя на ферме',    icon: '📅', ash: 4, check: s => (s.streak?.count || 0) >= 7 },
+  { id: 'harvest1', name: 'Первый урожай',      icon: '🌱', ash: 1, check: s => (s.stats.harvests || 0) >= 1 },
+  { id: 'harvest100', name: 'Фермер',           icon: '👨‍🌾', ash: 4, check: s => (s.stats.harvests || 0) >= 100 },
   { id: 'quests10', name: 'Исполнительный',     icon: '📋', ash: 3, check: s => (s.stats.quests || 0) >= 10 },
 ];

@@ -59,7 +59,7 @@ export function hayClumpGeometry(radius = 0.37, blades = 40, coreDetail = 1, wit
   const c = new THREE.Color();
   const pushV = (p, n, color, u, v) => { pos.push(p.x, p.y, p.z); nrm.push(n.x, n.y, n.z); col.push(color.r, color.g, color.b); uv.push(u, v); };
   // сердцевина
-  const core = new THREE.IcosahedronGeometry(radius * 0.8, coreDetail).toNonIndexed();
+  const core0 = new THREE.IcosahedronGeometry(radius * 0.8, coreDetail), core = core0.index ? core0.toNonIndexed() : core0; // икосаэдр в r169 уже без индексов
   core.computeVertexNormals();
   const cp = core.attributes.position, cn = core.attributes.normal;
   const _p = new THREE.Vector3(), _n = new THREE.Vector3();

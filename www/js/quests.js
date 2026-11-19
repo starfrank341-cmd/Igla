@@ -16,7 +16,7 @@ export class Quests {
     const t = today();
     if (!state.quests || state.quests.date !== t) {
       const lvl = state.stackLevel;
-      const pool = QUEST_TYPES.slice().sort(() => Math.random() - 0.5).slice(0, 3);
+      const pool = QUEST_TYPES.filter(q => !q.req || q.req(state)).sort(() => Math.random() - 0.5).slice(0, 3);
       state.quests = {
         date: t,
         list: pool.map(q => {

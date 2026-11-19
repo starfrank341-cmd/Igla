@@ -1,5 +1,5 @@
 // HTML-интерфейс поверх 3D: HUD, инструменты, стройка, магазин, иглы, админ-меню.
-import { RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, STACK } from './config.js';
+import { RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, STACK, CROPS, CROP_ORDER } from './config.js';
 import { state, up, needleScore, incomeMult, meltBonusOf, meltValueOf, perk, runtime } from './state.js';
 import { PERKS, ACHIEVEMENTS, FINDS } from './config.js';
 import { QUALITY } from './world.js';
@@ -12,6 +12,13 @@ export function fmt(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
   if (n >= 1e4) return (n / 1e3).toFixed(1) + 'K';
   return String(n);
+}
+
+export function fmtTime(sec) {
+  sec = Math.ceil(sec);
+  if (sec < 60) return `${sec} с`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} мин${sec % 60 ? ' ' + (sec % 60) + ' с' : ''}`;
+  return `${Math.floor(sec / 3600)} ч ${Math.floor(sec % 3600 / 60)} мин`;
 }
 
 export class UI {
@@ -28,6 +35,7 @@ export class UI {
     $('btnCol').onclick = () => this.open('needles');
     $('btnQuests').onclick = () => this.open('quests');
     $('btnAdmin').onclick = () => this.open('admin');
+    $('btnSettings').onclick = () => this.open('settings');
     if (window.GAME_FLAVOR === 'store') $('btnAdmin').remove();
     $('btnJump').addEventListener('pointerdown', e => { e.preventDefault(); game.player.jump(); });
     // спринт — переключатель (палец занят джойстиком, держать неудобно)
@@ -93,6 +101,9 @@ export class UI {
     this.setText('needleFound', `${found}/${state.stackNeedles}`);
     this.setText('carried', String(state.carried.length));
     $('carriedPill').classList.toggle('hidden', !state.carried.length);
+    const crops = CROP_ORDER.filter(c => state.crops[c] > 0).map(c => `${CROPS[c].icon}${state.crops[c]}`).join(' ');
+    this.setText('crops', crops);
+    $('cropsPill').classList.toggle('hidden', !crops);
     const totalStraws = g.stack.total * STACK.straws;
     const pct = totalStraws ? (g.stack.strawsLeft / totalStraws) * 100 : 0;
     this.setText('stackPct', (pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)) + '%');
@@ -198,7 +209,7 @@ export class UI {
     this.last.panelMoney = Math.floor(state.money);
     const body = $('panelBody');
     const scroll = body.scrollTop;
-    const titles = { build: '🏗️ Стройка', shop: '🛒 Магазин', needles: '🪡 Иглы и альбом', admin: '⚙️ Админ-меню', quests: '📋 Задания и достижения', merchant: '🛒 Торговец' };
+    const titles = { build: '🏗️ Стройка', shop: '🛒 Магазин', needles: '🪡 Иглы и альбом', admin: '🛠️ Админ-меню', quests: '📋 Задания и достижения', merchant: '🛒 Торговец', settings: '⚙️ Настройки', seeds: '🌱 Посадка' };
     $('panelTitle').textContent = titles[this.panel] || '';
     body.innerHTML = this[this.panel + 'Html']();
     body.scrollTop = scroll;
@@ -264,16 +275,46 @@ export class UI {
         });
       }
     }
-    h += `<div class="settings">
-      <label><input type="checkbox" data-set="sound" ${state.settings.sound ? 'checked' : ''}> Звук</label>
-      <label><input type="checkbox" data-set="vibro" ${state.settings.vibro ? 'checked' : ''}> Вибрация</label>
-      <label><input type="checkbox" data-set="fps" ${state.settings.fps ? 'checked' : ''}> FPS</label>
-      <label class="sens">Чувствительность: <input type="range" data-set="sens" min="0.3" max="2.5" step="0.1" value="${state.settings.sens || 1}"> <b id="sensVal">${(+state.settings.sens || 1).toFixed(1)}</b></label>
-      <label>Кадры: <select data-set="fpsCap"><option value="0" ${!+state.settings.fpsCap ? 'selected' : ''}>до 60</option><option value="30" ${+state.settings.fpsCap === 30 ? 'selected' : ''}>30 (ровнее)</option></select></label>
-      <label>Графика: <select data-set="quality">${Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${state.settings.quality === k ? 'selected' : ''}>${q.name}</option>`).join('')}</select></label>
+    return h;
+  }
+
+  settingsHtml() {
+    const q = state.settings;
+    return `<div class="set-list">
+      <div class="set-row"><span>🔊 Звук</span><label class="sw"><input type="checkbox" data-set="sound" ${q.sound ? 'checked' : ''}><i></i></label></div>
+      <div class="set-row"><span>📳 Вибрация</span><label class="sw"><input type="checkbox" data-set="vibro" ${q.vibro ? 'checked' : ''}><i></i></label></div>
+      <div class="set-row"><span>🖐️ Чувствительность обзора</span><span class="sens"><input type="range" data-set="sens" min="0.3" max="2.5" step="0.1" value="${q.sens || 1}"> <b id="sensVal">${(+q.sens || 1).toFixed(1)}</b></span></div>
+      <div class="set-row"><span>🎨 Графика</span><select data-set="quality">${Object.entries(QUALITY).map(([k, v]) => `<option value="${k}" ${q.quality === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></div>
+      <div class="set-row"><span>🎞️ Кадры в секунду</span><select data-set="fpsCap"><option value="0" ${!+q.fpsCap ? 'selected' : ''}>до 60</option><option value="30" ${+q.fpsCap === 30 ? 'selected' : ''}>30 (ровнее)</option></select></div>
+      <div class="set-row"><span>📈 Показывать FPS</span><label class="sw"><input type="checkbox" data-set="fps" ${q.fps ? 'checked' : ''}><i></i></label></div>
     </div>
+    <p class="cd2">Графика: «Высокая» — максимум травы и деталей сена, чёткая картинка. «Средняя» — почти так же красиво, но легче для телефона. «Низкая» — для слабых телефонов. «Кадры: 30» — плавнее на слабых телефонах (без рывков), меньше греется и тратит батарею. Сглаживание меняется после перезапуска.</p>
     <p class="cd2">🔒 Игра не собирает и никуда не отправляет данные: прогресс хранится только на этом устройстве. Работает без интернета.</p>
-    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — максимум травы и деталей сена, чёткая картинка. Средняя — почти так же красиво, но легче для телефона. Низкая — для слабых телефонов. «Кадры: 30» — плавнее на слабых телефонах (без рывков), меньше греется и тратит батарею. Сглаживание меняется после перезапуска.</p>`;
+    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}</p>`;
+  }
+
+  // выбор семян для пустой грядки
+  seedsHtml() {
+    const f = this.game.buildings.farm;
+    const b = this.seedBed;
+    const empty = f.beds.filter(x => !x.crop);
+    let h = `<div class="bal">Баланс: <b>$${fmt(state.money)}</b> · пустых грядок: <b>${empty.length}</b>. Политые растут в 1.7 раза быстрее, дождь поливает сам.</div>`;
+    const harvested = state.stats.harvests || 0;
+    for (const c of CROP_ORDER) {
+      const d = CROPS[c];
+      const locked = harvested < d.unlock;
+      const all = d.seed * empty.length;
+      const sale = Math.round(d.yield * d.price * incomeMult());
+      h += `<div class="card ${locked ? 'locked' : ''}">
+        <div class="ci">${d.icon}</div>
+        <div class="cb"><div class="cn">${d.name}</div>
+          <div class="cd2">${locked ? `🔒 Откроется после ${d.unlock} урожаев (собрано ${harvested})` : `Растёт ${fmtTime(d.time)} · урожай ${d.yield} шт ≈ $${fmt(sale)} · семена $${d.seed}`}</div></div>
+        <div class="btns">
+          <button class="buy" data-act="plant:${c}" ${locked || !b || b.crop || state.money < d.seed ? 'disabled' : ''}>Сюда · $${d.seed}</button>
+          ${empty.length > 1 ? `<button class="buy alt" data-act="plantall:${c}" ${locked || state.money < d.seed ? 'disabled' : ''}>На все ${empty.length} · $${fmt(all)}</button>` : ''}
+        </div>
+      </div>`;
+    }
     return h;
   }
 
@@ -368,6 +409,8 @@ export class UI {
         <button data-act="adm:cd">Сбросить перезарядки</button>
         <button data-act="adm:golden">✨ Золотой час</button>
         <button data-act="adm:merchant">🛒 Торговец</button>
+        <button data-act="adm:ripe">🌾 Урожай созрел</button>
+        <button data-act="adm:unlockCrops">🌻 Все семена</button>
         <button data-act="adm:rain">🌧️ Погода дальше</button>
         <button data-act="adm:crow">🐦 Ворона</button>
         <button data-act="adm:ash">+10 пепла</button>
@@ -418,6 +461,8 @@ export class UI {
     else if (cmd === 'perk') g.buyPerk(arg);
     else if (cmd === 'claim') g.claimQuest(+arg);
     else if (cmd === 'offer') g.buyOffer(+arg);
+    else if (cmd === 'plant') { if (g.plant(this.seedBed, arg)) { this.close(); return; } }
+    else if (cmd === 'plantall') { if (g.plantAll(arg)) { this.close(); return; } }
     else if (cmd === 'adm') { if (g.admin(arg, arg2) === 'close') { this.close(); return; } }
     if (this.panel) this.render();
   }

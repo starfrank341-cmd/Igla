@@ -459,3 +459,24 @@ b, .cn, .pill, .menu-row button, .tab, .buy { font-weight: 700; }
 .settings label.sens { display: flex; align-items: center; gap: 8px; }
 .settings label.sens input[type=range] { width: 130px; accent-color: #f0a030; }
 .settings label.sens b { min-width: 2.2em; }
+
+/* ---------- настройки ---------- */
+.set-list { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 14px;
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); font-weight: 700; font-size: 15px; }
+.set-row select { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.92); color: #333; }
+.set-row .sens { display: flex; align-items: center; gap: 8px; }
+.set-row .sens input[type=range] { width: 150px; accent-color: #f0a030; }
+.set-row .sens b { min-width: 2.2em; text-align: right; }
+.sw { position: relative; width: 50px; height: 28px; flex: none; }
+.sw input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; z-index: 1; }
+.sw i { position: absolute; inset: 0; border-radius: 14px; background: rgba(255,255,255,.22); transition: background .2s; }
+.sw i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: transform .2s; }
+.sw input:checked + i { background: linear-gradient(180deg, #ffbe3d, #f08a12); }
+.sw input:checked + i::after { transform: translateX(22px); }
+/* ---------- посадка ---------- */
+.card .btns { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.card .btns .buy { min-width: 128px; }
+.card .buy.alt { background: linear-gradient(180deg, #8fd16a, #4f9c34); box-shadow: 0 3px 0 #33702a; }
+.card.locked { opacity: .6; }
+#cropsPill { letter-spacing: .5px; }

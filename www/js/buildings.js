@@ -1,4 +1,5 @@
 // Постройки на сетке 1×1 м: конвейеры, скупки, гаражи сеноедов, котёл, сканер.
+import { Farm } from './farm.js';
 import { bakeStatic, refsOf } from './bake.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { BUILDINGS, DIRS, STACK, BUNDLE, MACHINE_NAME } from './config.js';
@@ -256,6 +257,7 @@ export class Buildings {
     // конвейеры — instanced
     this.beltTex = beltTexture();
     this.conv = new ConveyorMeshes(scene, this.beltTex, MAX_CONV);
+    this.farm = new Farm(scene);   // грядки и растения (рисуются пачками)
 
     this.items = new THREE.InstancedMesh(baleGeometry(), new THREE.MeshLambertMaterial({ map: baleTexture(), side: THREE.DoubleSide }), MAX_ITEMS);
     this.items.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -312,12 +314,14 @@ export class Buildings {
     const cx = x + (s - 1) / 2, cz = z + (s - 1) / 2;
     b.cx = cx; b.cz = cz;
     for (const [tx, tz] of this.footprint(type, x, z)) this.grid.set(key(tx, tz), b);
-    b.box = new THREE.Box3(new THREE.Vector3(x - 0.5, 0, z - 0.5), new THREE.Vector3(x + s - 0.5, type === 'conveyor' ? 0.6 : 2.2, z + s - 0.5));
+    b.box = new THREE.Box3(new THREE.Vector3(x - 0.5, 0, z - 0.5), new THREE.Vector3(x + s - 0.5, type === 'conveyor' ? 0.6 : type === 'bed' ? 0.45 : 2.2, z + s - 0.5));
     if (type === 'conveyor') {
       b.items = [];
       b.pending = extra.p || 0;
       this.conveyors.push(b);
       this.rebuildConveyors();
+    } else if (type === 'bed') {
+      this.farm.add(b, extra.k);
     } else {
       b.group = this['make_' + type](b);
       bakeStatic(b.group, refsOf(b, b.group)); // неподвижные детали — одним вызовом отрисовки на материал
@@ -335,7 +339,7 @@ export class Buildings {
       }
     }
     this.list.push(b);
-    if (type !== 'conveyor') this.rebuildConveyors();
+    if (type !== 'conveyor' && type !== 'bed') this.rebuildConveyors();
     return b;
   }
 
@@ -345,6 +349,8 @@ export class Buildings {
     if (b.type === 'conveyor') {
       this.conveyors.splice(this.conveyors.indexOf(b), 1);
       this.rebuildConveyors();
+    } else if (b.type === 'bed') {
+      this.farm.remove(b);
     } else {
       this.scene.remove(b.group);
       if (b.vehicle) {
@@ -978,6 +984,7 @@ export class Buildings {
 
   update(dt, time) {
     this.beltTex.offset.x -= dt * this.speed;
+    this.farm.update(dt);
     // конвейеры
     let n = 0;
     for (const c of this.conveyors) {
@@ -1220,6 +1227,7 @@ export class Buildings {
       const o = { t: b.type, x: b.x, z: b.z, d: b.dir };
       if (b.type === 'conveyor') o.p = b.pending + b.items.reduce((a, i) => a + i.hay, 0);
       if (b.type === 'harvester') o.s = Math.round(b.store + b.vehicle.hay);
+      if (b.type === 'bed') { const k = this.farm.serialize(b); if (k) o.k = k; }
       return o;
     });
   }

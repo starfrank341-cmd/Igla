@@ -115,6 +115,24 @@ export const sfx = {
     for (let i = 0; i < 4; i++) tone(70 - i * 8, 0.12, 'sawtooth', 0.09 - i * 0.015, -20, 0.3 + i * 0.16);
     tone(55, 0.5, 'sawtooth', 0.05, -30, 0.95);
   },
+  // полив из лейки: мягкое журчание (шум через низкочастотный фильтр с «бульканьем»)
+  water() {
+    if (!state.settings.sound) return;
+    const c = ac(); if (!c) return;
+    const t = c.currentTime, dur = 0.9;
+    const src = c.createBufferSource(); src.buffer = noise(c); src.loop = true; src.playbackRate.value = 0.6;
+    const lp = c.createBiquadFilter(); lp.type = 'bandpass'; lp.Q.value = 1.4;
+    lp.frequency.setValueAtTime(900, t);
+    for (let i = 0; i < 8; i++) lp.frequency.linearRampToValueAtTime(700 + Math.random() * 900, t + (i + 1) * dur / 9);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.09, t + 0.12);
+    g.gain.setValueAtTime(0.09, t + dur - 0.25); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(lp).connect(g).connect(c.destination); src.start(t); src.stop(t + dur + 0.05);
+  },
+  // сбор урожая: шорох листвы + два коротких «щелчка»
+  harvest() { rustle(0.7, 0.3); tone(660, 0.07, 'triangle', 0.06, 0, 0.05); tone(880, 0.09, 'triangle', 0.06, 0, 0.12); },
+  // посадка: глухой «тук» лопатки в землю
+  plant() { tone(150, 0.1, 'sine', 0.12, -60); rustle(0.35, 0.15); },
   scoop() { tone(180, 0.15, 'sawtooth', 0.06, -100); tone(320, 0.1, 'triangle', 0.06, -150, 0.04); },
   full() { tone(200, 0.12, 'square', 0.06); tone(150, 0.18, 'square', 0.06, 0, 0.12); },
   coin() { tone(988, 0.06, 'square', 0.04); tone(1319, 0.12, 'square', 0.04, 0, 0.06); },
