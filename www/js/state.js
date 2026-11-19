@@ -36,7 +36,7 @@ function freshState() {
     chickens: 4,
     findsLeft: 0,
     stack: null,
-    settings: { sound: true, vibro: true, quality: 'high', sens: 1 },
+    settings: { sound: true, vibro: true, quality: 'high', sens: 1, fpsCap: 0 },
     admin: { showNeedles: false, timeScale: 1, fps: false },
   };
 }

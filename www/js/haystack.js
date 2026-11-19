@@ -105,6 +105,40 @@ export function hayClumpGeometry(radius = 0.37, blades = 40, coreDetail = 1, wit
   return g;
 }
 
+// Текстура для дальней оболочки стога: солома + «клубки» (светлые центры, тёмные щели между пучками),
+// чтобы издалека сплошная поверхность выглядела как груда пучков.
+export function clumpTexture() {
+  const base = strawTexture().image;
+  const S = base.width;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.drawImage(base, 0, 0);
+  const sh = document.createElement('canvas'); sh.width = sh.height = S;
+  const h = sh.getContext('2d');
+  h.fillStyle = 'rgba(30,18,0,0.42)'; h.fillRect(0, 0, S, S);
+  h.globalCompositeOperation = 'destination-out';
+  const blobs = [];
+  for (let i = 0; i < 46; i++) blobs.push([Math.random() * S, Math.random() * S, 20 + Math.random() * 12]);
+  for (const [x, y, r] of blobs) for (const ox of [0, S, -S]) for (const oy of [0, S, -S]) {
+    const gr = h.createRadialGradient(x + ox - r * 0.2, y + oy - r * 0.25, r * 0.1, x + ox, y + oy, r);
+    gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.6, 'rgba(0,0,0,0.8)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    h.fillStyle = gr; h.beginPath(); h.arc(x + ox, y + oy, r, 0, Math.PI * 2); h.fill();
+  }
+  g.drawImage(sh, 0, 0);
+  // блики на «макушках» клубков
+  g.globalCompositeOperation = 'lighter';
+  for (const [x, y, r] of blobs) for (const ox of [0, S, -S]) for (const oy of [0, S, -S]) {
+    const gr = g.createRadialGradient(x + ox - r * 0.3, y + oy - r * 0.35, 1, x + ox - r * 0.3, y + oy - r * 0.35, r * 0.6);
+    gr.addColorStop(0, 'rgba(70,55,20,0.5)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(x + ox - r * 0.3, y + oy - r * 0.35, r * 0.6, 0, Math.PI * 2); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
 // склеить геометрии с одинаковым набором атрибутов (недостающие uv/color — заполняются)
 function mergeGeos(...geos) {
   const out = { position: [], normal: [], color: [], uv: [] };
@@ -215,6 +249,7 @@ export class Haystack {
     this.meshFar = mkMesh(hayClumpGeometry(STACK.chunkSize, Math.max(3, Math.round(blades / 3)), 0, true));
     this.blades = blades;
     this.lodDist = 24;          // дальше — упрощённые пучки
+    this.shellDist = Infinity;  // дальше — только сплошная оболочка (сердцевина)
     this.cullOn = true;
     this.cullCam = { x: 1e9, y: 0, z: 0, dx: 0, dy: 0, dz: 0 };
     this.cullT = 0;
@@ -242,8 +277,29 @@ export class Haystack {
     const uv = cg.attributes.uv;
     const cp = cg.attributes.position;
     for (let i = 0; i < cp.count; i++) uv.setXY(i, cp.getX(i) * 0.35, cp.getZ(i) * 0.35);
-    const coreTex = strawTexture();
-    this.core = new THREE.Mesh(cg, new THREE.MeshLambertMaterial({ map: coreTex, color: 0xb89a55 }));
+    // Она же — дальняя «оболочка»: дальше shellDist от камеры пучки не рисуются, а сердцевина в шейдере
+    // плавно поднимается до уровня их макушек (так издалека стог — одна поверхность вместо тысяч пучков).
+    const coreTex = clumpTexture();
+    const coreMat = new THREE.MeshLambertMaterial({ map: coreTex, color: 0xd2b066 });
+    this.shellU = { uShell: { value: 1e5 }, uShellK: { value: 1 } };
+    coreMat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, this.shellU);
+      sh.vertexShader = 'uniform float uShell; uniform float uShellK; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        if (transformed.y > 0.0) {
+          vec4 wpS = modelMatrix * vec4(transformed, 1.0);
+          float kS = smoothstep(uShell - 5.0, uShell, distance(wpS.xyz, cameraPosition));
+          transformed.y += kS * 0.3 * uShellK;
+        }
+        vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vWN = objectNormal;`);
+      // текстура по мировым координатам с трёх сторон (без растяжения на крутых склонах)
+      sh.fragmentShader = 'varying vec3 vWP; varying vec3 vWN;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
+        vec3 bwS = pow(abs(normalize(vWN)), vec3(4.0)); bwS /= (bwS.x + bwS.y + bwS.z);
+        vec3 pS = vWP * 0.345;
+        vec4 sampledDiffuseColor = texture2D(map, pS.zy) * bwS.x + texture2D(map, pS.xz) * bwS.y + texture2D(map, pS.xy) * bwS.z;
+        diffuseColor *= sampledDiffuseColor;`);
+    };
+    this.core = new THREE.Mesh(cg, coreMat);
     this.core.receiveShadow = true;
     this.core.frustumCulled = false;
     scene.add(this.core);
@@ -609,6 +665,9 @@ export class Haystack {
     this._frustum.setFromProjectionMatrix(_m);
     const P = this._frustum.planes;
     const lod2 = this.lodDist * this.lodDist, near2 = 4.5 * 4.5, tuft2 = this.tuftRadius * this.tuftRadius;
+    const shellD = this.fire ? Infinity : this.shellDist;   // пока стог горит — только пучки (оболочка не горит)
+    const shell2 = shellD * shellD;
+    this.shellU.uShell.value = Math.min(1e5, shellD);
     const cell = STACK.cell, lh = STACK.layerH, N = this.N, Wc = this.W, cols = this.columns;
     const hgt = (ix, iz) => (ix < -N || ix > N || iz < -N || iz > N) ? 0 : (cols[(iz + N) * Wc + (ix + N)] ? cols[(iz + N) * Wc + (ix + N)].cells.length : 0);
     let na = 0, nb = 0, nt = 0;
@@ -618,6 +677,7 @@ export class Haystack {
       const x = this.x[id], y = this.y[id], z = this.z[id];
       const dx = cx - x, dy = cy - y, dz = cz - z;
       const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > shell2) continue;   // далеко — вместо пучка видна оболочка
       if (cullOn && d2 > near2) {
         // поле зрения
         let out = false;

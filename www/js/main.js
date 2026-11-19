@@ -133,6 +133,7 @@ const game = {
     stack.setTuftMax(Q.tufts);
     stack.tuftRadius = Q.tuftR || 11;
     stack.lodDist = Q.lod;
+    stack.shellDist = Q.shell || Infinity;
     resize();
   },
 
@@ -916,11 +917,12 @@ function adaptQuality(dt) {
     // Адаптивное качество: сначала чуть снижаем разрешение, но не ниже предела пресета (иначе картинка «мылится»),
     // затем — дальность детальных пучков стога. При запасе FPS всё возвращается обратно.
     const Q = QUALITY[state.settings.quality] || QUALITY.high;
-    if (fps < 42) {
+    const target = +state.settings.fpsCap || 60;   // при ограничении 30 FPS пороги тоже ниже
+    if (fps < target * 0.7) {
       if (game.pixelRatio > game.minPixelRatio + 0.01) { game.pixelRatio = Math.max(game.minPixelRatio, game.pixelRatio - 0.1); resize(); }
-      else if (game.lodK > 0.6) { game.lodK = Math.max(0.6, game.lodK - 0.1); stack.lodDist = Q.lod * game.lodK; }
-    } else if (fps > 56) {
-      if (game.lodK < 1) { game.lodK = Math.min(1, game.lodK + 0.1); stack.lodDist = Q.lod * game.lodK; }
+      else if (game.lodK > 0.6) { game.lodK = Math.max(0.6, game.lodK - 0.1); stack.lodDist = Q.lod * game.lodK; stack.shellDist = Math.max(28, (Q.shell || 60) * game.lodK); }
+    } else if (fps > target * 0.93) {
+      if (game.lodK < 1) { game.lodK = Math.min(1, game.lodK + 0.1); stack.lodDist = Q.lod * game.lodK; stack.shellDist = Math.max(28, (Q.shell || 60) * game.lodK); }
       else if (game.pixelRatio < game.maxPixelRatio - 0.01) { game.pixelRatio = Math.min(game.maxPixelRatio, game.pixelRatio + 0.1); resize(); }
     }
     perfAcc = 0; perfFrames = 0;
@@ -965,9 +967,14 @@ if (!hadSave) {
 }
 
 const clock = new THREE.Clock();
-function frame() {
+let lastFrameTs = 0;
+function frame(ts = 0) {
   requestAnimationFrame(frame);
   if (glLost) return; // пока графика не восстановлена — ничего не рисуем
+  // ограничение FPS (настройка): ровные 30 кадров вместо скачков 45→25, телефон меньше греется
+  const cap = +state.settings.fpsCap || 0;
+  if (cap && ts - lastFrameTs < 1000 / cap - 4) return;
+  lastFrameTs = ts;
   const rawDt = Math.min(clock.getDelta(), 0.1);
   adaptQuality(rawDt);
   const dt = rawDt * (state.admin.timeScale || 1);

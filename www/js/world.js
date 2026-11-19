@@ -4,11 +4,11 @@ import { addEnvironment } from './environment.js';
 
 // Качество графики (теневых карт нет ради производительности — вместо них мягкие пятна под объектами)
 // dpr — пределы разрешения рендера (адаптивное качество двигается внутри них и ниже minDpr не опускается),
-// lod — с какого расстояния пучки стога рисуются упрощённой моделью.
+// lod — с какого расстояния пучки стога рисуются упрощённой моделью, shell — дальше этого только сплошная оболочка.
 export const QUALITY = {
-  high:   { name: 'Высокая', shadows: false, shadowMap: 2048, aa: true,  maxDpr: 2,    minDpr: 1.5,  grass: 9000, flowers: 2200, tufts: 1500, tuftR: 11, blades: 10, lod: 26 },
-  medium: { name: 'Средняя', shadows: false, shadowMap: 1024, aa: true,  maxDpr: 1.6,  minDpr: 1.15, grass: 6500, flowers: 1600, tufts: 900,  tuftR: 9,  blades: 7,  lod: 18 },
-  low:    { name: 'Низкая',  shadows: false, shadowMap: 512,  aa: false, maxDpr: 1.25, minDpr: 0.85, grass: 3000, flowers: 900,  tufts: 450,  tuftR: 6,  blades: 6,  lod: 14 },
+  high:   { name: 'Высокая', shadows: false, shadowMap: 2048, aa: true,  maxDpr: 2,    minDpr: 1.5,  grass: 9000, flowers: 2200, tufts: 1500, tuftR: 11, blades: 10, lod: 26, shell: 55 },
+  medium: { name: 'Средняя', shadows: false, shadowMap: 1024, aa: true,  maxDpr: 1.6,  minDpr: 1.15, grass: 6500, flowers: 1600, tufts: 900,  tuftR: 9,  blades: 7,  lod: 18, shell: 42 },
+  low:    { name: 'Низкая',  shadows: false, shadowMap: 512,  aa: false, maxDpr: 1.25, minDpr: 0.85, grass: 3000, flowers: 900,  tufts: 450,  tuftR: 6,  blades: 6,  lod: 14, shell: 32 },
 };
 
 // Палитры неба: ночь / закат / день

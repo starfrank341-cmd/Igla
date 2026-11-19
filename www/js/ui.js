@@ -269,10 +269,11 @@ export class UI {
       <label><input type="checkbox" data-set="vibro" ${state.settings.vibro ? 'checked' : ''}> Вибрация</label>
       <label><input type="checkbox" data-set="fps" ${state.settings.fps ? 'checked' : ''}> FPS</label>
       <label class="sens">Чувствительность: <input type="range" data-set="sens" min="0.3" max="2.5" step="0.1" value="${state.settings.sens || 1}"> <b id="sensVal">${(+state.settings.sens || 1).toFixed(1)}</b></label>
+      <label>Кадры: <select data-set="fpsCap"><option value="0" ${!+state.settings.fpsCap ? 'selected' : ''}>до 60</option><option value="30" ${+state.settings.fpsCap === 30 ? 'selected' : ''}>30 (ровнее)</option></select></label>
       <label>Графика: <select data-set="quality">${Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${state.settings.quality === k ? 'selected' : ''}>${q.name}</option>`).join('')}</select></label>
     </div>
     <p class="cd2">🔒 Игра не собирает и никуда не отправляет данные: прогресс хранится только на этом устройстве. Работает без интернета.</p>
-    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — максимум травы и деталей сена, чёткая картинка. Средняя — почти так же красиво, но легче для телефона. Низкая — для слабых телефонов. Сглаживание меняется после перезапуска.</p>`;
+    <p class="cd2">Версия игры: ${window.GAME_BUILD || 'dev'}. Высокая — максимум травы и деталей сена, чёткая картинка. Средняя — почти так же красиво, но легче для телефона. Низкая — для слабых телефонов. «Кадры: 30» — плавнее на слабых телефонах (без рывков), меньше греется и тратит батарею. Сглаживание меняется после перезапуска.</p>`;
     return h;
   }
 
