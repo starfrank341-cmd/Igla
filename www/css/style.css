@@ -480,3 +480,133 @@ b, .cn, .pill, .menu-row button, .tab, .buy { font-weight: 700; }
 .card .buy.alt { background: linear-gradient(180deg, #8fd16a, #4f9c34); box-shadow: 0 3px 0 #33702a; }
 .card.locked { opacity: .6; }
 #cropsPill { letter-spacing: .5px; }
+
+/* ===================== Тёмная «деревенская» тема меню =====================
+   Морёное дерево, кремовый текст, приглушённые полевые акценты (зелень, пшеница, медь).
+   Без ярких бликов и стекла — глаз не цепляется за лишнее, текст контрастный. */
+:root {
+  --wood-0: #17110c;   /* самое тёмное: фон панели */
+  --wood-1: #221912;   /* доски карточек */
+  --wood-2: #2d2118;   /* приподнятое / наведённое */
+  --wood-line: #3d2e21;
+  --wood-edge: #4f3c2a;
+  --cream: #f1e4c6;    /* основной текст */
+  --cream-2: #c4ae86;  /* второстепенный */
+  --cream-3: #8e7a5c;  /* приглушённый */
+  --wheat: #d9a441;    /* акцент */
+  --leaf: #7fae4e;     /* «зелёные» значения */
+}
+#panelBg { background: rgba(8, 5, 2, .45); }
+#panel {
+  color: var(--cream);
+  background:
+    linear-gradient(90deg, rgba(0,0,0,.35), transparent 18%),
+    repeating-linear-gradient(0deg, rgba(255,235,200,.022) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(0deg, transparent 0 63px, rgba(0,0,0,.35) 63px 65px),
+    var(--wood-0);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  border-left: 3px solid var(--wood-edge);
+  box-shadow: -12px 0 32px rgba(0,0,0,.5), inset 1px 0 0 rgba(255,220,160,.06);
+}
+#panel ::-webkit-scrollbar { width: 6px; }
+#panel ::-webkit-scrollbar-thumb { background: var(--wood-edge); border-radius: 3px; }
+.panel-head { border-bottom: 2px dashed rgba(217,164,65,.22); }
+.panel-head h2 { color: var(--cream); text-shadow: 0 2px 0 rgba(0,0,0,.45); }
+#panelClose { background: var(--wood-1); border: 1px solid var(--wood-edge); color: var(--cream-2); box-shadow: 0 2px 0 rgba(0,0,0,.5); }
+
+.bal { color: var(--cream-2); opacity: 1; }
+.bal b { color: var(--wheat); }
+.tabs { background: rgba(0,0,0,.35); border: 1px solid var(--wood-line); box-shadow: inset 0 2px 4px rgba(0,0,0,.4); }
+.tab { color: var(--cream-3); }
+.tab.on { background: linear-gradient(180deg, #8d6427, #6a4917); color: var(--cream); box-shadow: 0 2px 0 #3a280c, inset 0 1px 0 rgba(255,230,170,.18); }
+
+/* карточки — доски с двумя «гвоздиками» */
+.card, .set-row, .best-card {
+  background:
+    radial-gradient(circle at 9px 9px, #6e5a42 0 1.6px, rgba(0,0,0,.5) 2.2px, transparent 2.8px),
+    radial-gradient(circle at calc(100% - 9px) 9px, #6e5a42 0 1.6px, rgba(0,0,0,.5) 2.2px, transparent 2.8px),
+    linear-gradient(180deg, rgba(255,230,180,.035), rgba(0,0,0,.08)),
+    var(--wood-1);
+  border: 1px solid var(--wood-line);
+  border-radius: 10px;
+  box-shadow: 0 2px 0 rgba(0,0,0,.45), inset 0 1px 0 rgba(255,225,170,.05);
+  color: var(--cream);
+}
+.card.owned { opacity: .55; }
+.cn { color: var(--cream); }
+.cd2 { color: var(--cream-2); }
+.cd2 i { color: #d9925a; font-style: normal; }
+.lvl { color: var(--cream-3); opacity: 1; }
+.cinfo { color: var(--leaf); }
+.cinfo b { color: #b7dc85; }
+.ci { background: rgba(0,0,0,.35); border: 1px solid var(--wood-line); border-radius: 9px; box-shadow: inset 0 2px 5px rgba(0,0,0,.45); }
+
+/* кнопки — крашеные доски */
+.buy {
+  background: linear-gradient(180deg, #5f8f3a, #456d27);
+  color: #f6f1dc; text-shadow: 0 1px 0 rgba(0,0,0,.4);
+  border: 1px solid #2e4b1a; border-radius: 9px;
+  box-shadow: 0 2px 0 #22381a, inset 0 1px 0 rgba(230,255,190,.18);
+}
+.buy:active { transform: translateY(1px); box-shadow: 0 1px 0 #22381a; }
+.buy:disabled { background: #2a2019; color: var(--cream-3); border-color: var(--wood-line); box-shadow: none; text-shadow: none; }
+.card .buy.alt { background: linear-gradient(180deg, #9c7230, #7a551d); border-color: #4a3210; box-shadow: 0 2px 0 #3a280c, inset 0 1px 0 rgba(255,230,170,.18); }
+.card .buy.alt:disabled { background: #2a2019; border-color: var(--wood-line); box-shadow: none; }
+button.wide { background: var(--wood-2); border: 1px solid var(--wood-edge); color: var(--cream); }
+button.wide.danger { background: #5a2418; border-color: #7a3424; }
+
+/* прогресс — полоска пшеницы в тёмном жёлобе */
+.prog { background: rgba(0,0,0,.45); border: 1px solid var(--wood-line); }
+.prog div { background: linear-gradient(90deg, #b77a2a, #d9a441); }
+.best-card { border-width: 1px; line-height: 1.55; }
+.best-card b { color: var(--wheat); }
+.album-title { color: var(--cream); }
+.album-title small { color: var(--cream-3); opacity: 1; }
+.alb { background: rgba(0,0,0,.25); border-color: var(--wood-edge); color: var(--cream-2); }
+.ach { background: var(--wood-1); border: 1px solid var(--wood-line); color: var(--cream-3); }
+.ach.on { color: var(--cream); border-color: rgba(217,164,65,.45); }
+
+/* настройки */
+.set-row { padding: 11px 16px 11px 22px; }
+.set-row select { background: #1a130d; color: var(--cream); border: 1px solid var(--wood-edge); }
+.set-row .sens input[type=range] { accent-color: var(--wheat); }
+.set-row .sens b { color: var(--wheat); }
+.sw i { background: #120d09; box-shadow: inset 0 2px 4px rgba(0,0,0,.6); border: 1px solid var(--wood-line); }
+.sw i::after { background: #d8c7a3; }
+.sw input:checked + i { background: linear-gradient(180deg, #8d6427, #6a4917); border-color: #4a3210; }
+.sw input:checked + i::after { background: #fff4d8; }
+
+/* кнопки меню справа — тёмные вывески вместо ярко-оранжевых */
+.menu-row button {
+  background:
+    repeating-linear-gradient(0deg, rgba(255,235,200,.03) 0 1px, transparent 1px 6px),
+    linear-gradient(180deg, #3b2b1e, #281d14);
+  border: 1px solid var(--wood-edge);
+  box-shadow: 0 3px 0 #120c08, 0 6px 14px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,225,170,.1);
+  color: var(--cream); text-shadow: 0 1px 0 rgba(0,0,0,.6);
+}
+.menu-row button:active { transform: translateY(2px); box-shadow: 0 1px 0 #120c08, 0 3px 8px rgba(0,0,0,.3); }
+.menu-row .admin { background: linear-gradient(180deg, #2e241b, #1f1812); border-color: var(--wood-line); box-shadow: 0 3px 0 #0d0906, 0 6px 14px rgba(0,0,0,.25); }
+#buildBar { color: var(--cream); }
+
+/* уведомления — компактные дощечки */
+.toast {
+  background: rgba(28, 20, 14, .92); color: var(--cream);
+  border: 1px solid var(--wood-line); border-left: 4px solid var(--cream-3);
+  border-radius: 9px; font-size: 13.5px; padding: 7px 12px; box-shadow: 0 4px 12px rgba(0,0,0,.35);
+}
+.toast.good { border-left-color: var(--leaf); }
+.toast.warn { border-left-color: #d9783a; }
+.toast.scan { border-left-color: #5a9ad0; }
+.toast.needle { background: rgba(28, 20, 14, .94); border-left-color: var(--needle-c, var(--wheat)); border-width: 1px 1px 1px 5px; }
+
+/* панель стройки — та же тёмная доска */
+#buildBar {
+  background: repeating-linear-gradient(0deg, rgba(255,235,200,.025) 0 1px, transparent 1px 7px), rgba(26, 19, 13, .93);
+  border: 1px solid var(--wood-edge); box-shadow: 0 6px 18px rgba(0,0,0,.45);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+#bName { color: var(--cream); }
+.bb button { background: var(--wood-2); border: 1px solid var(--wood-edge); color: var(--cream); box-shadow: 0 2px 0 rgba(0,0,0,.5); }
+#bOk { background: linear-gradient(180deg, #5f8f3a, #456d27); border-color: #2e4b1a; box-shadow: 0 2px 0 #22381a, inset 0 1px 0 rgba(230,255,190,.18); color: #f6f1dc; }
+#bCancel { background: linear-gradient(180deg, #7a3426, #5a2418); border-color: #3a160e; color: #f3dccb; }

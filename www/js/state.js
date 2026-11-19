@@ -27,6 +27,7 @@ function freshState() {
     stats: { straws: 0, needles: 0, stacks: 0, earned: 0, melted: 0, finds: 0, crows: 0, quests: 0, hand: 0, harvests: 0 },
     crops: { wheat: 0, carrot: 0, sunflower: 0 }, // урожай при себе (продаётся в скупке)
     seed: 'wheat',          // какие семена сажать на пустую грядку
+    seenTips: {},           // подсказки-обучалки, которые уже показывались (каждая — один раз)
     // прогресс-фичи
     ash: 0,                 // пепел (престиж)
     perks: {},              // уровни перков за пепел

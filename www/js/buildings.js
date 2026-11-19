@@ -340,10 +340,16 @@ export class Buildings {
     }
     this.list.push(b);
     if (type !== 'conveyor' && type !== 'bed') this.rebuildConveyors();
+    this.onChange && this.onChange();
     return b;
   }
 
   remove(b) {
+    this.removeQuiet(b);
+    this.onChange && this.onChange();
+  }
+
+  removeQuiet(b) {
     for (const [tx, tz] of this.footprint(b.type, b.x, b.z)) this.grid.delete(key(tx, tz));
     this.list.splice(this.list.indexOf(b), 1);
     if (b.type === 'conveyor') {
@@ -371,12 +377,14 @@ export class Buildings {
     this.updateSellerPorts();
   }
 
-  setGhost(type, x, z, dir, valid) {
+  // призрак постройки; w, d — размер участка в клетках (для грядок можно выделить прямоугольник)
+  setGhost(type, x, z, dir, valid, w = 0, d = 0) {
     if (!type) { this.ghost.visible = false; return; }
     const s = BUILDINGS[type].size;
+    const W = w || s, D = d || s;
     this.ghost.visible = true;
-    this.ghost.position.set(x + (s - 1) / 2, 0, z + (s - 1) / 2);
-    this.ghost.scale.set(s, 1, s);
+    this.ghost.position.set(x + (W - 1) / 2, 0, z + (D - 1) / 2);
+    this.ghost.scale.set(W, w ? 0.5 : 1, D);
     this.ghost.rotation.y = -dir * Math.PI / 2;
     this.ghostArrow.visible = !!BUILDINGS[type].rotate;
     this.ghostBox.material.color.setHex(valid ? 0x33ff55 : 0xff3333);

@@ -1,6 +1,6 @@
 // Сцена, рендерер, освещение и окружение: небо с облаками, трава с ветром, деревья, холмы, тени.
 import * as THREE from '../vendor/three.module.min.js';
-import { addEnvironment } from './environment.js';
+import { addEnvironment, registerClearable, clearGround } from './environment.js';
 
 // Качество графики (теневых карт нет ради производительности — вместо них мягкие пятна под объектами)
 // dpr — пределы разрешения рендера (адаптивное качество двигается внутри них и ниже minDpr не опускается),
@@ -73,6 +73,7 @@ export function createWorld(canvas, qualityKey = 'high') {
   scene.add(pad);
 
   const grass = addGrass(scene, QUALITY.high.grass);
+  registerClearable(grass, 0.12);   // с запасом на качание травы ветром
   grass.count = Q.grass;
   const env = addEnvironment(scene);
   addTrees(scene);
@@ -83,6 +84,8 @@ export function createWorld(canvas, qualityKey = 'high') {
   const world = {
     renderer, scene, camera, sun, quality: qualityKey,
     setShadows() { /* теневые карты отключены */ },
+    // убрать траву/цветы/кусты/камни с клеток, занятых постройками: occ(ix, iz) → true, если клетка занята
+    clearUnder(occ) { clearGround(occ); },
     setDetail(Q) { grass.count = Math.min(Q.grass, QUALITY.high.grass); if (env.flowers) env.flowers.count = Math.min(Q.flowers, env.flowers.instanceMatrix.count); },
     night: 0,   // 0 — день, 1 — ночь (для фонарей и фар)
     clock: 0.3, // время суток 0..1 (0 — полночь, 0.5 — полдень)
@@ -363,17 +366,20 @@ function addRocks(scene) {
   const n = 40;
   const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x8a8a84, flatShading: true }), n);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
+  const radii = [];
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2, r = 40 + Math.random() * 30;
     p.set(Math.cos(a) * r, 0.1, Math.sin(a) * r);
     q.setFromEuler(e.set(Math.random() * 3, Math.random() * 3, Math.random() * 3));
     const k = 0.4 + Math.random() * 1.4;
+    radii.push(k * 0.6);
     s.set(k * 1.3, k * 0.7, k);
     m.compose(p, q, s);
     mesh.setMatrixAt(i, m);
   }
   mesh.castShadow = true; mesh.receiveShadow = true;
   scene.add(mesh);
+  registerClearable(mesh, radii);
 }
 
 function addFence(scene) {

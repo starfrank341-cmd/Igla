@@ -136,7 +136,10 @@ export class UI {
     $('buildBar').classList.toggle('hidden', !g.build);
     if (g.build) {
       const def = g.build.type === 'demolish' ? { name: 'Снос', icon: '🧨' } : BUILDINGS[g.build.type];
-      this.setText('bName', `${def.icon} ${def.name}` + (g.build.type === 'demolish' ? ' — нажми на постройку' : ` · $${fmt(g.buildPrice(g.build.type))}`));
+      const area = g.bedArea();
+      this.setText('bName', area ? `🌱 Участок ${area.w}×${area.d}: ${area.cells.length} шт · $${fmt(area.price)}`
+        : g.build.type === 'bed' ? `${def.icon} Грядки · $${fmt(g.buildPrice('bed'))} — нажми на первый угол участка`
+        : `${def.icon} ${def.name}` + (g.build.type === 'demolish' ? ' — нажми на постройку' : ` · $${fmt(g.buildPrice(g.build.type))}`));
       $('bRot').classList.toggle('hidden', !(BUILDINGS[g.build.type] && BUILDINGS[g.build.type].rotate));
       $('bOk').classList.toggle('hidden', g.build.type === 'demolish');
     }
@@ -153,6 +156,15 @@ export class UI {
     }
   }
 
+  // подсказка-обучалка: показывается один раз за всю игру; true — если показана сейчас
+  tip(key, text, kind = 'info') {
+    if (!state.seenTips) state.seenTips = {};
+    if (state.seenTips[key]) return false;
+    state.seenTips[key] = 1;
+    this.toast(text, kind);
+    return true;
+  }
+
   toast(text, kind = 'info', color) {
     const first = this.toastsEl.firstChild;
     if (first && first.dataset.t === text && !first.classList.contains('out')) return;
@@ -162,9 +174,10 @@ export class UI {
     el.innerHTML = text;
     el.dataset.t = text;
     this.toastsEl.prepend(el);
-    while (this.toastsEl.children.length > 3) this.toastsEl.lastChild.remove();
-    setTimeout(() => el.classList.add('out'), 2800);
-    setTimeout(() => el.remove(), 3300);
+    while (this.toastsEl.children.length > 2) this.toastsEl.lastChild.remove();
+    const life = 2200 + Math.min(2200, text.replace(/<[^>]+>/g, '').length * 28);   // длинное — дольше
+    setTimeout(() => el.classList.add('out'), life);
+    setTimeout(() => el.remove(), life + 450);
   }
 
   float(text, sx, sy, color = '#ffe14d') {
@@ -269,7 +282,7 @@ export class UI {
         const next = max ? '' : ` → <b>${u.fmt(u.value(lvl + 1))}</b>`;
         h += this.card({
           icon: u.icon, name: `${u.name} <span class="lvl">ур. ${lvl}/${u.max}</span>`,
-          desc: locked ? `<i>Нужно: ${(TOOLS[u.req] || BUILDINGS[u.req]).name}</i>` : '',
+          desc: (u.desc || '') + (locked ? ` <i>Нужно: ${(TOOLS[u.req] || BUILDINGS[u.req]).name}</i>` : ''),
           info: `${u.fmt(u.value(lvl))}${next}`,
           btn: max ? 'МАКС' : `$${fmt(cost)}`, action: `up:${key}`, disabled: locked || max || state.money < cost,
         });

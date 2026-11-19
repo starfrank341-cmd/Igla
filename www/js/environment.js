@@ -62,7 +62,37 @@ function merge(parts) {
 const M = (x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) =>
   new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
 
-function instanced(geo, mat, list, scene, colorFn) {
+// ---------- расчистка под постройками ----------
+// Трава, цветы, кусты, тюки, камни и их тени не должны торчать сквозь постройки: для каждого инстанс-меша
+// запоминаем исходные матрицы и радиус каждого экземпляра; clearGround(occ) прячет (сжимает в точку) те,
+// что задевают занятые клетки сетки 1×1. Вызывается только при стройке/сносе — каждый кадр ничего не стоит.
+const clearables = [];
+export function registerClearable(mesh, radii) {
+  clearables.push({ mesh, orig: mesh.instanceMatrix.array.slice(), radii });
+}
+export function clearGround(occ) {
+  for (const { mesh, orig, radii } of clearables) {
+    const A = mesh.instanceMatrix.array, n = mesh.instanceMatrix.count;
+    for (let i = 0; i < n; i++) {
+      const o = i * 16, x = orig[o + 12], z = orig[o + 14];
+      const r = typeof radii === 'number' ? radii : radii[i];
+      let hit = false;
+      if (r > 0 && Math.abs(x) < 80 && Math.abs(z) < 80) {
+        // клетка (ix, iz) занимает [ix-0.5, ix+0.5]; проверяем клетки, которых касается круг радиуса r
+        for (let ix = Math.round(x - r); ix <= Math.round(x + r) && !hit; ix++)
+          for (let iz = Math.round(z - r); iz <= Math.round(z + r) && !hit; iz++) {
+            const dx = Math.max(0, Math.abs(x - ix) - 0.5), dz = Math.max(0, Math.abs(z - iz) - 0.5);
+            if (dx * dx + dz * dz < r * r && occ(ix, iz)) hit = true;
+          }
+      }
+      for (let k = 0; k < 16; k++) A[o + k] = orig[o + k];
+      if (hit) for (let k = 0; k < 11; k++) A[o + k] = 0;   // сжать в точку, позицию оставить (от неё фаза ветра)
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function instanced(geo, mat, list, scene, colorFn, clearR) {
   const mesh = new THREE.InstancedMesh(geo, mat, list.length);
   list.forEach((t, i) => {
     _q.setFromEuler(_e.set(t.rx || 0, t.ry || 0, t.rz || 0));
@@ -71,6 +101,7 @@ function instanced(geo, mat, list, scene, colorFn) {
     if (colorFn) mesh.setColorAt(i, colorFn(t, i));
   });
   scene.add(mesh);
+  if (clearR) registerClearable(mesh, list.map(t => clearR * (t.s ?? t.sx ?? 1)));
   return mesh;
 }
 
@@ -95,7 +126,7 @@ export function addEnvironment(scene) {
       const k = 1 + (Math.random() * 6 | 0);
       for (let j = 0; j < k && list.length < 2200; j++) list.push({ x: cx + rnd(-1.2, 1.2), z: cz + rnd(-1.2, 1.2), s: rnd(0.7, 1.3), ry: rnd(0, 6), c: palette[(cx * 7 + cz * 3 & 0xffff) % palette.length] });
     }
-    flowers = instanced(geo, vcol, list, scene, t => _c.set(t.c));
+    flowers = instanced(geo, vcol, list, scene, t => _c.set(t.c), 0.2);
   }
 
   // ---------- кусты ----------
@@ -106,8 +137,8 @@ export function addEnvironment(scene) {
     const list = [];
     for (let i = 0; i < 70; i++) { const [x, z] = ring(50, 69); list.push({ x, z, s: rnd(0.7, 1.4), ry: rnd(0, 6) }); }
     for (let i = 0; i < 40; i++) { const [x, z] = ring(72, 110); list.push({ x, z, s: rnd(0.9, 1.8), ry: rnd(0, 6) }); }
-    instanced(geo, flat, list, scene, () => _c.setHSL(rnd(0.24, 0.32), rnd(0.35, 0.55), rnd(0.75, 1.05)));
-    for (const t of list) blobs.push({ x: t.x, z: t.z, s: 1.8 * t.s });
+    instanced(geo, flat, list, scene, () => _c.setHSL(rnd(0.24, 0.32), rnd(0.35, 0.55), rnd(0.75, 1.05)), 0.8);
+    for (const t of list) blobs.push({ x: t.x, z: t.z, s: 1.8 * t.s, cr: 0.8 * t.s });
   }
 
   // ---------- лиственные деревья и берёзы ----------
@@ -121,8 +152,8 @@ export function addEnvironment(scene) {
     for (let i = 0; i < 46; i++) { const [x, z] = ring(76, 125); list.push({ x, z, s: rnd(0.8, 1.4), ry: rnd(0, 6) }); }
     // рощица внутри забора
     for (let g = 0; g < 3; g++) { const [cx, cz] = ring(58, 66); for (let i = 0; i < 3; i++) list.push({ x: cx + rnd(-4, 4), z: cz + rnd(-4, 4), s: rnd(0.8, 1.1), ry: rnd(0, 6) }); }
-    instanced(oak, flat, list, scene, () => _c.setHSL(rnd(0.22, 0.3), rnd(0.4, 0.6), rnd(0.8, 1.05)));
-    for (const t of list) blobs.push({ x: t.x, z: t.z, s: 5 * t.s });
+    instanced(oak, flat, list, scene, () => _c.setHSL(rnd(0.22, 0.3), rnd(0.4, 0.6), rnd(0.8, 1.05)), 0.45);
+    for (const t of list) blobs.push({ x: t.x, z: t.z, s: 5 * t.s, cr: 0.45 * t.s });
 
     // берёзы: белый ствол с чёрными пятнами (текстура), светлая крона
     const birchTex = canvasTex(32, (g, s) => {
@@ -159,8 +190,8 @@ export function addEnvironment(scene) {
       list.push({ x, z, y: lying ? 0.73 : 0.6, rx: lying ? Math.PI / 2 : 0, ry: rnd(0, 6), s: rnd(0.9, 1.1) });
       if (Math.random() < 0.3) list.push({ x: x + 1.6, z: z + 0.3, y: 0.73, rx: Math.PI / 2, ry: rnd(0, 6), s: 1 });
     }
-    instanced(geo, [new THREE.MeshLambertMaterial({ map: side }), new THREE.MeshLambertMaterial({ map: cap }), new THREE.MeshLambertMaterial({ map: cap })], list, scene);
-    for (const t of list) blobs.push({ x: t.x, z: t.z, s: 2.2 });
+    instanced(geo, [new THREE.MeshLambertMaterial({ map: side }), new THREE.MeshLambertMaterial({ map: cap }), new THREE.MeshLambertMaterial({ map: cap })], list, scene, null, 0.8);
+    for (const t of list) blobs.push({ x: t.x, z: t.z, s: 2.2, cr: 0.8 * t.s });
   }
 
   // ---------- пруд с камышами ----------
@@ -252,6 +283,7 @@ export function addEnvironment(scene) {
     blobs.forEach((b, i) => { _m.compose(_p.set(b.x, 0.03, b.z), _q.identity(), _s.set(b.s, 1, b.s)); mesh.setMatrixAt(i, _m); });
     mesh.renderOrder = 1;
     scene.add(mesh);
+    registerClearable(mesh, blobs.map(b => b.cr || 0));   // тень исчезает вместе со своим кустом/тюком
   }
 
   // ---------- птицы (днём) ----------

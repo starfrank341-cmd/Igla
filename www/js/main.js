@@ -51,6 +51,9 @@ const controls = new Controls(camera, canvas, document.getElementById('joy'), do
 const stack = new Haystack(scene, (QUALITY[state.settings.quality] || QUALITY.high).blades);
 const needles = new Needles(scene, stack);
 const buildings = new Buildings(scene, stack);
+// под постройками нет травы, цветов и кустов (пересчёт — не чаще раза за кадр)
+let groundDirty = true;
+buildings.onChange = () => { groundDirty = true; };
 const player = new Player(scene);
 const finds = new Finds(scene, stack);
 const quests = new Quests();
@@ -156,7 +159,7 @@ const game = {
       return;
     }
     state.tool = id;
-    ui.toast(`${TOOLS[id].icon} ${TOOLS[id].name}: ${TOOLS[id].desc}`, 'info');
+    ui.tip('tool:' + id, `${TOOLS[id].icon} ${TOOLS[id].name}: ${TOOLS[id].desc}`);
   },
 
   buy(id) {
@@ -195,13 +198,53 @@ const game = {
     const a = Math.atan2(this.build.z, this.build.x); // по умолчанию — от стога
     this.build.dir = ((Math.round(a / (Math.PI / 2)) % 4) + 4) % 4;
     state.tool = 'hand';
-    ui.toast(type === 'demolish' ? '🧨 Наведи прицел на постройку и нажми на экран' : '🏗️ Наведи прицел на место и нажми на экран (или ✔). ⟳ — повернуть', 'info');
+    ui.tip(type === 'demolish' ? 'demolish' : 'build', type === 'demolish' ? '🧨 Наведи прицел на постройку и нажми на экран' : '🏗️ Наведи прицел на место и нажми на экран (или ✔). ⟳ — повернуть');
   },
   buildRotate() { if (this.build) { this.build.dir = (this.build.dir + 1) & 3; this.build.manual = true; sfx.pick(); } },
   buildCancel() { this.build = null; buildings.setGhost(null); },
+  // участок грядок: первое нажатие — угол, второе — построить все грядки прямоугольника
+  bedArea() {
+    const b = this.build;
+    if (!b || b.type !== 'bed' || !b.start) return null;
+    const x0 = Math.min(b.start.x, b.x), x1 = Math.max(b.start.x, b.x);
+    const z0 = Math.min(b.start.z, b.z), z1 = Math.max(b.start.z, b.z);
+    const MAXS = 8; // не больше 8×8 за раз
+    const ax1 = Math.min(x1, x0 + MAXS - 1), az1 = Math.min(z1, z0 + MAXS - 1);
+    const cells = [];
+    let price = 0, n = buildings.list.filter(x => x.type === 'bed').length;
+    const d = BUILDINGS.bed;
+    for (let x = x0; x <= ax1; x++) for (let z = z0; z <= az1; z++) {
+      if (!buildings.canPlace('bed', x, z) || n >= d.max) continue;
+      cells.push([x, z]);
+      price += Math.round(d.price * Math.pow(d.priceMult, n++));
+    }
+    return { x0, z0, w: ax1 - x0 + 1, d: az1 - z0 + 1, cells, price };
+  },
+
   buildConfirm() {
     const b = this.build;
     if (!b || b.type === 'demolish') return;
+    if (b.type === 'bed') {
+      if (!b.start) { b.start = { x: b.x, z: b.z }; sfx.pick(); ui.tip('bedArea', '🌱 Угол участка отмечен. Наведи прицел на другой угол и нажми ещё раз — построятся все грядки внутри (или нажми сюда же — одна грядка)'); return; }
+      const a = this.bedArea();
+      b.start = null;
+      if (!a.cells.length) { sfx.error(); ui.toast('Сюда нельзя: занято или слишком близко к стогу', 'warn'); return; }
+      // строим, пока хватает денег
+      let built = 0;
+      for (const [x, z] of a.cells) {
+        const price = this.buildPrice('bed');
+        if (state.money < price) break;
+        state.money -= price;
+        buildings.place('bed', x, z, 0);
+        built++;
+      }
+      if (!built) { sfx.error(); ui.toast('Не хватает денег', 'warn'); return; }
+      sfx.build();
+      if (built < a.cells.length) ui.toast(`🌱 Построено грядок: ${built} из ${a.cells.length} — не хватило денег`, 'warn');
+      ui.tip('bedPlant', '🌱 Нажми на пустую грядку, чтобы посадить семена');
+      this.save();
+      return;
+    }
     const price = this.buildPrice(b.type);
     if (state.money < price) { sfx.error(); ui.toast('Не хватает денег', 'warn'); return; }
     if (!buildings.canPlace(b.type, b.x, b.z)) { sfx.error(); ui.toast('Сюда нельзя: занято или слишком близко к стогу', 'warn'); return; }
@@ -214,7 +257,7 @@ const game = {
     buildings.place(b.type, b.x, b.z, b.dir);
     sfx.build();
     if (b.type === 'conveyor') quests.track('build');
-    if (b.type !== 'conveyor') { ui.toast(`Построено: ${BUILDINGS[b.type].icon} ${BUILDINGS[b.type].name}`, 'good'); this.buildCancel(); }
+    if (b.type !== 'conveyor') this.buildCancel();
     this.save();
   },
 
@@ -228,7 +271,7 @@ const game = {
     buildings.farm.plant(b, c);
     state.seed = c;
     sfx.plant();
-    ui.toast(`${d.icon} Посажено: ${d.name}. Созреет через ${fmtTime(d.time)} (полей — быстрее)`, 'good');
+    ui.tip('water', '💧 Нажми на растущую грядку — польёшь её и соседние: растут в 1.7 раза быстрее');
     this.save();
     return true;
   },
@@ -244,7 +287,7 @@ const game = {
     if (!n) { sfx.error(); ui.toast('Не хватает денег на семена', 'warn'); return false; }
     state.seed = c;
     sfx.plant();
-    ui.toast(`${d.icon} Посажено на ${n} ${n === 1 ? 'грядку' : n < 5 ? 'грядки' : 'грядок'}: ${d.name}`, 'good');
+    ui.tip('water', '💧 Нажми на растущую грядку — польёшь её и соседние: растут в 1.7 раза быстрее');
     this.save();
     return true;
   },
@@ -391,7 +434,8 @@ function addNeedle(n) {
   } else if (prevBest) {
     cmp = needleScore(rec) > needleScore(prevBest) ? 'Лучше остальных при себе. ' : `Слабее лучшей при себе (${RARITIES[prevBest.r].name} ${prevBest.q}%). `;
   }
-  ui.toast(`<b style="color:${r.color}">${r.name} игла</b> · качество ${n.q}%<br><small>${cmp}Отнеси в котёл 🫕</small>`, 'needle', r.color);
+  ui.toast(`<b style="color:${r.color}">${r.name} игла</b> · качество ${n.q}%${cmp ? `<br><small>${cmp}</small>` : ''}`, 'needle', r.color);
+  ui.tip('cauldron', '🫕 Найденные иглы отнеси в котёл — метка на экране покажет дорогу');
   sfx.needle(n.r);
   vibrate(n.r >= 3 ? [60, 40, 120] : 50);
 }
@@ -416,7 +460,7 @@ needles.onExposed = n => {
   sfx.reveal();
   if (game.hasBuilding('scanner')) {
     const r = RARITIES[n.r];
-    ui.toast(`🛰️ Сканер обнаружил: <b style="color:${r.color}">${r.name} игла</b>`, 'scan', r.color);
+    ui.tip('scanner', '🛰️ Сканер нашёл выпавшую иглу — нажми на кнопку со стрелкой, чтобы поставить метку');
   }
 };
 
@@ -480,10 +524,10 @@ finds.onCollect = f => {
 };
 quests.onToast = (t, k) => { ui.toast(t, k); sfx.claim(); };
 events.onToast = (t, k) => { ui.toast(t, k); if (t.includes('Золотой час»!')) sfx.golden(); };
-weather.onToast = (t, k) => ui.toast(t, k);
+weather.onToast = (t, k) => ui.tip('weather:' + t.slice(0, 6), t, k);   // про дождь и радугу — один раз за игру
 weather.onRainSound = k => sfx.rain(k);
 animals.onCluck = d => sfx.cluck(d);
-animals.onCrowArrive = () => { sfx.caw(); ui.toast('🐦 <b>Ворона летит за соломой!</b> Нажми на неё, чтобы прогнать', 'warn'); };
+animals.onCrowArrive = () => { sfx.caw(); if (!ui.tip('crow', '🐦 <b>Ворона летит за соломой!</b> Нажми на неё, чтобы прогнать', 'warn')) ui.toast('🐦 Ворона!', 'warn'); };
 animals.onCrowSteal = () => {
   const n = Math.min(state.basket, 3 + (Math.random() * 6 | 0));
   state.basket -= n;
@@ -531,7 +575,7 @@ function aimRay() {
 
 function tooFar(d) {
   sfx.error();
-  ui.toast(`Слишком далеко (${d.toFixed(1)} м) — подойди ближе джойстиком`, 'info');
+  ui.tip('far', `Слишком далеко — подойди ближе джойстиком. Если прицел серый, до цели не дотянуться`);
 }
 
 // нажатие в любом месте экрана — действие в точке прицела
@@ -567,14 +611,14 @@ controls.onTap = () => {
     if (ah.what === 'cat') {
       sfx.meow();
       if (animals.catAI.petT <= 0) { animals.catAI.petT = 60; state.money += 25 * state.stackLevel; ui.toast(`🐱 Мур-р! Кот доволен (+$${fmt(25 * state.stackLevel)})`, 'good'); }
-      else ui.toast('🐱 Мяу!', 'info');
+      // «мяу» слышно — без сообщения
       animals.catAI.sit = true; animals.catAI.wait = 6;
       return;
     }
     if (ah.what === 'chicken') {
       sfx.cluck(1);
-      if (state.basket > 0) { state.basket--; quests.track('chicken'); ui.toast('🐔 Курица клюёт соломинку из корзины. Ко-ко!', 'info'); }
-      else ui.toast('🐔 Ко-ко! (покорми — нужна солома в корзине)', 'info');
+      if (state.basket > 0) { state.basket--; quests.track('chicken'); }
+      else ui.tip('chicken', '🐔 Чтобы покормить курицу, нужна солома в корзине');
       ah.c.wait = 2; ah.c.peck = 0;
       return;
     }
@@ -718,7 +762,7 @@ function takeStraws(ids, point, perChunk) {
   const free = up('basket') - state.basket;
   if (free <= 0) {
     sfx.full();
-    ui.toast('🧺 Корзина полна! Неси солому на конвейер или в скупку.', 'warn');
+    ui.tip('basketFull', '🧺 Корзина полна! Неси солому на конвейер или в скупку — подсказка внизу покажет дорогу', 'warn');
     return;
   }
   let left = free, total = 0;
@@ -752,15 +796,15 @@ function takeStraws(ids, point, perChunk) {
 function interactBuilding(b) {
   switch (b.type) {
     case 'conveyor':
-      if (state.basket <= 0) { ui.toast('Корзина пуста — набери соломы из стога', 'info'); return; }
+      if (state.basket <= 0) { ui.tip('conveyorEmpty', 'Корзина пуста — набери соломы из стога и нажми на конвейер'); return; }
       buildings.dropOn(b, state.basket);
-      ui.toast(`⬇️ ${state.basket} соломинок на конвейере`, 'good');
+
       state.basket = 0;
       sfx.scoop();
       return;
     case 'seller': {
       const crops = sellCrops(tmpV.set(b.cx, 2.4, b.cz));
-      if (state.basket <= 0) { if (!crops) ui.toast('🏚️ Скупка: принеси солому или урожай, или проведи сюда конвейер', 'info'); return; }
+      if (state.basket <= 0) { if (!crops) ui.tip('seller', '🏚️ Скупка: принеси солому или урожай, или проведи сюда конвейер'); return; }
       sell(state.basket, tmpV.set(b.cx, 2.4, b.cz));
       state.basket = 0;
       return;
@@ -814,7 +858,7 @@ function sellCrops(worldPos) {
   sfx.coinAt(0);
   tmpV.copy(worldPos).project(camera);
   if (tmpV.z < 1) ui.float('+$' + fmt(money), (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight, '#9be86a');
-  ui.toast(`🧺 Урожай продан: ${n} шт за $${fmt(money)}`, 'good');
+
   game.save();
   return money;
 }
@@ -848,7 +892,7 @@ function tapBed(b) {
       const u = CROPS[c].unlock;
       if (u && state.stats.harvests >= u && state.stats.harvests - beds < u) ui.toast(`🎉 Новые семена: ${CROPS[c].icon} ${CROPS[c].name}!`, 'good');
     }
-    ui.toast(`🧺 Собрано${beds > 1 ? ` с ${beds} грядок` : ''}: ${txt}. Продай в скупке`, 'good');
+    ui.tip('sellCrops', '🧺 Урожай продаётся в скупке — нажми на неё, когда подойдёшь');
     game.save();
     return;
   }
@@ -856,7 +900,7 @@ function tapBed(b) {
   let w = 0;
   for (const x of bedsNear(b)) if (x.crop && f.progress(x) < 1 && f.water(x)) w++;
   const d = CROPS[b.crop.c];
-  if (w) { sfx.water(); ui.toast(`💧 Полито грядок: ${w}. ${d.icon} ${d.name} созреет через ${fmtTime(f.timeLeft(b))}`, 'good'); game.save(); }
+  if (w) { sfx.water(); tmpV.set(b.cx, 0.7, b.cz).project(camera); ui.float(`💧 ${fmtTime(f.timeLeft(b))}`, (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight, '#8fd0ff'); game.save(); }
   else ui.toast(`${d.icon} ${d.name}: созреет через ${fmtTime(f.timeLeft(b))}${b.crop.w ? ' (полито 💧)' : ''}`, 'info');
 }
 
@@ -943,7 +987,7 @@ function farmTick(dt) {
   if (!f.beds.length) return;
   if (runtime.rain > 0.5) {
     const n = f.rain();
-    if (n && !rainToast) { rainToast = true; ui.toast(`🌧️ Дождь полил грядки (${n})`, 'info'); }
+    if (n && !rainToast) { rainToast = true; ui.tip('rainWater', '🌧️ Дождь сам поливает грядки'); }
   } else rainToast = false;
   const ripe = f.beds.filter(b => b.crop && f.progress(b) >= 1).length;
   if (ripeKnown >= 0 && ripe > ripeKnown) { ui.toast(`🌾 Урожай созрел: ${ripe} ${ripe === 1 ? 'грядка' : ripe < 5 ? 'грядки' : 'грядок'}`, 'good'); sfx.pick(); }
@@ -1083,8 +1127,8 @@ eyeY = player.pos.y + PLAYER.eye;
 game.applyQuality();
 game.applySens();
 if (!hadSave) {
-  setTimeout(() => ui.toast('👋 Джойстик — слева внизу, поворот камеры — свайп. Нажми на сено рядом, чтобы взять соломинку.', 'info'), 400);
-  setTimeout(() => ui.toast('🪡 В стоге спрятаны иглы. Найди все, переплавь в котле 🫕 и сожги стог зажигалкой!', 'info'), 4000);
+  setTimeout(() => ui.tip('hello', '👋 Джойстик — слева внизу, поворот камеры — свайп. Нажми на сено рядом, чтобы взять соломинку.'), 400);
+  setTimeout(() => ui.tip('goal', '🪡 В стоге спрятаны иглы. Найди все, переплавь в котле 🫕 и сожги стог зажигалкой!'), 4500);
 }
 
 const clock = new THREE.Clock();
@@ -1150,13 +1194,16 @@ function frame(ts = 0) {
   buildings.cauldronInfo = { melted: state.meltedThisStack, total: state.stackNeedles, melting: meltQueue.length > 0, ready: state.hasLighter };
   buildings.update(dt, time);
   farmTick(rawDt);
+  if (groundDirty) { groundDirty = false; world.clearUnder((x, z) => !!buildings.at(x, z)); }
   fx.update(dt);
   straws.update(dt);
 
   aimBuild();
   updateAim(rawDt);
   updateWaypoint();
-  if (game.build && game.build.type !== 'demolish') buildings.setGhost(game.build.type, game.build.x, game.build.z, game.build.dir, buildings.canPlace(game.build.type, game.build.x, game.build.z));
+  const area = game.bedArea();
+  if (area) buildings.setGhost('bed', area.x0, area.z0, 0, area.cells.length > 0 && state.money >= game.buildPrice('bed'), area.w, area.d);
+  else if (game.build && game.build.type !== 'demolish') buildings.setGhost(game.build.type, game.build.x, game.build.z, game.build.dir, buildings.canPlace(game.build.type, game.build.x, game.build.z));
   else buildings.setGhost(null);
 
   // переплавка
