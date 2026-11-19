@@ -43,6 +43,10 @@ if (M === 'merchant') {
   if (M === 'vehicle') P('harvester', -8, 0, 0);
   if (M === 'cauldron') { P('cauldron', 0, 0); B.cauldronInfo = { melted: 5, total: 10 }; }
   if (M === 'scanner') P('scanner', 0, 0);
+  if (M === 'livestock') { // курятник и коровник с кормом и продукцией
+    B.animalCount = b => b.type === 'coop' ? 6 : 3;
+    P('coop', 0, 0, 0, { f: 300, q: 9 }); P('barn', 3, 0, 0, { f: 900, q: 8 });
+  }
   if (M === 'farm') { // все культуры на всех стадиях: ряды — культуры, столбцы — стадии (+ пустая и политая)
     const now = Date.now();
     ['wheat', 'carrot', 'sunflower'].forEach((c, row) => {

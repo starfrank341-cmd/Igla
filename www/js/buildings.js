@@ -1,5 +1,6 @@
 // Постройки на сетке 1×1 м: конвейеры, скупки, гаражи сеноедов, котёл, сканер.
 import { Farm } from './farm.js';
+import { makeCoop, makeBarn, animateLivestock, tickProduction, LIVESTOCK } from './livestock.js';
 import { bakeStatic, refsOf } from './bake.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { BUILDINGS, DIRS, STACK, BUNDLE, MACHINE_NAME } from './config.js';
@@ -68,14 +69,14 @@ function baleGeometry() {
 }
 
 // доски амбара: красные вертикальные доски со швами и сучками
-function plankTexture() {
+function plankTexture(hue = 4, sat = 55, light = 30) {
   const S = 256;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d');
   const w = S / 8;
   for (let i = 0; i < 8; i++) {
-    g.fillStyle = `hsl(${4 + Math.random() * 6}, ${55 + Math.random() * 15}%, ${30 + Math.random() * 8}%)`;
+    g.fillStyle = `hsl(${hue + Math.random() * 6}, ${sat + Math.random() * 15}%, ${light + Math.random() * 8}%)`;
     g.fillRect(i * w, 0, w, S);
     for (let k = 0; k < 14; k++) { // волокна
       g.strokeStyle = `rgba(0,0,0,${0.05 + Math.random() * 0.08})`;
@@ -323,12 +324,13 @@ export class Buildings {
     } else if (type === 'bed') {
       this.farm.add(b, extra.k);
     } else {
+      if (LIVESTOCK[type]) { b.feed = extra.f || 0; b.prod = extra.q || 0; b.ts = extra.ts || Date.now(); b.acc = extra.a || 0; }
       b.group = this['make_' + type](b);
       bakeStatic(b.group, refsOf(b, b.group)); // неподвижные детали — одним вызовом отрисовки на материал
       b.group.position.set(cx, 0, cz);
       b.group.rotation.y = -dir * Math.PI / 2;
       // мягкое пятно тени под постройкой
-      const blobSize = { seller: 2.9, harvester: 1.7, cauldron: 2.0, scanner: 1.3 }[type] || 1.4;
+      const blobSize = { seller: 2.9, harvester: 1.7, cauldron: 2.0, scanner: 1.3, coop: 2.6, barn: 3.9 }[type] || 1.4;
       b.group.add(makeBlob(blobSize));
       this.scene.add(b.group);
       if (type === 'harvester') {
@@ -592,6 +594,32 @@ export class Buildings {
       this.buildSellerWalls(s, ports);
     }
   }
+  // материалы для курятника и коровника
+  lsMats() {
+    if (!this._lsMats) {
+      const roof = (() => { const t = shingleTexture(); t.repeat.set(1, 1); return new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide }); })();
+      this._lsMats = {
+        coopWall: new THREE.MeshLambertMaterial({ map: plankTexture(38, 22, 72) }),   // побелённые доски
+        barnWall: new THREE.MeshLambertMaterial({ map: plankTexture(24, 38, 34), side: THREE.DoubleSide }),  // натуральное дерево
+        roof,
+        vcol: new THREE.MeshLambertMaterial({ vertexColors: true }),
+        egg: new THREE.MeshLambertMaterial({ color: 0xf3e6cc }),
+      };
+    }
+    return this._lsMats;
+  }
+  make_coop(b) { return makeCoop(b, this.lsMats()); }
+  make_barn(b) { return makeBarn(b, this.lsMats()); }
+
+  // корм с конвейера в кормушку; false — кормушка полна (тюк ждёт на ленте)
+  feedAnimals(b, hay) {
+    const L = LIVESTOCK[b.type];
+    if (b.feed + hay > L.feedCap) return false;
+    if (this.animalCount) tickProduction(b, this.animalCount(b));
+    b.feed += hay;
+    return true;
+  }
+
   make_harvester(b) {
     const g = new THREE.Group();
     if (!this.garageMats) {
@@ -992,6 +1020,9 @@ export class Buildings {
 
   update(dt, time) {
     this.beltTex.offset.x -= dt * this.speed;
+    this.lsT = (this.lsT || 0) - dt;
+    this.lsTick = this.lsT <= 0;
+    if (this.lsTick) this.lsT = 1;
     this.farm.update(dt);
     // конвейеры
     let n = 0;
@@ -1020,6 +1051,8 @@ export class Buildings {
               it.ox = ex - _p.x; it.oz = ez - _p.z;
               next.items.push(it);
               continue;
+            } else if (next && LIVESTOCK[next.type]) {
+              if (this.feedAnimals(next, it.hay)) { c.items.shift(); i--; continue; }
             } else if (next && next.type === 'seller') {
               c.items.shift(); i--;
               next.pulse = 1;
@@ -1102,6 +1135,12 @@ export class Buildings {
         for (let i = 0; i < b.flaps.length; i++) b.flaps[i].rotation.x = -Math.sin(b.pulse * Math.PI) * (0.5 + 0.15 * (i % 2));
       } else if (b.type === 'scanner') {
         b.head.rotation.y += dt * 1.5;
+      } else if (LIVESTOCK[b.type]) {
+        const n = this.animalCount ? this.animalCount(b) : 3;
+        if (this.lsTick) tickProduction(b, n);
+        const v = this.viewer;
+        const near = !v || Math.hypot(b.cx - v.x, b.cz - v.z) < 38;
+        animateLivestock(b, n, dt, time, near);
       }
     }
   }
@@ -1236,6 +1275,7 @@ export class Buildings {
       if (b.type === 'conveyor') o.p = b.pending + b.items.reduce((a, i) => a + i.hay, 0);
       if (b.type === 'harvester') o.s = Math.round(b.store + b.vehicle.hay);
       if (b.type === 'bed') { const k = this.farm.serialize(b); if (k) o.k = k; }
+      if (LIVESTOCK[b.type]) { o.f = Math.round(b.feed); o.q = b.prod; o.ts = b.ts; o.a = +(b.acc || 0).toFixed(1); }   // не «t» — это тип постройки
       return o;
     });
   }

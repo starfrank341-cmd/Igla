@@ -46,9 +46,11 @@ export const BUILDINGS = {
   seller:    { name: 'Скупка',     icon: '🏚️', price: 400,  size: 2, desc: 'Покупает сено. Принимает с конвейера или из корзины (нажми на неё).' },
   scanner:   { name: 'Сканер',     icon: '🛰️', price: 800,  size: 1, max: 1, desc: 'Обнаруживает выпавшие из сена иглы и подсвечивает их лучом.' },
   bed:       { name: 'Грядка',     icon: '🌱', price: 30, priceMult: 1.06, size: 1, max: 80, desc: 'Сажай семена, поливай и собирай урожай. Растёт по-настоящему — даже когда игра закрыта. Ставь целым участком: нажми на один угол, потом на другой.' },
+  coop:      { name: 'Курятник',   icon: '🐔', price: 1500, size: 2, max: 2, desc: 'Куры несут яйца. Корми их соломой: нажми на курятник с полной корзиной или проведи к нему конвейер. Несутся даже когда игра закрыта.' },
+  barn:      { name: 'Коровник',   icon: '🐄', price: 6000, size: 3, max: 2, desc: 'Коровы дают молоко — дороже яиц, но едят больше. Корми соломой из корзины или конвейером.' },
   cauldron:  { name: 'Котёл',      icon: '🫕', price: 2000, size: 1, max: 1, noDemolish: true, desc: 'Переплавляет иглы. Из всех игл стога выплавляется зажигалка.' },
 };
-export const BUILD_ORDER = ['conveyor', 'harvester', 'seller', 'scanner', 'bed'];
+export const BUILD_ORDER = ['conveyor', 'harvester', 'seller', 'scanner', 'bed', 'coop', 'barn'];
 
 // Ферма. time — секунд роста (полив: в 1.67 раза быстрее), yield — штук с грядки, price — цена штуки в скупке
 // (умножается на доход), unlock — сколько всего урожаев нужно собрать, чтобы открыть семена.
@@ -74,6 +76,8 @@ export const UPGRADES = {
   harvCap:      { desc: 'Сколько сена сеноед везёт за один рейс.', name: 'Бак сеноедов',       icon: '🛢️', max: 15, base: 500,  mult: 1.5,  value: l => 60 + l * 40,   req: 'harvester', fmt: v => `${v} шт` },
   scanner:      { desc: 'Дрон над сканером сам подбирает иглы, выпавшие на землю, и отдаёт тебе. Чем выше уровень — тем быстрее.', name: 'Дрон-сборщик сканера', icon: '🛸', max: 10, base: 1500, mult: 1.7, value: l => l,             req: 'scanner',  fmt: v => v === 0 ? 'нет' : `ур. ${v} (${(8 / v).toFixed(1)} с)` },
   magnet:       { desc: 'Магнит вытягивает спрятанные иглы в этом радиусе от точки нажатия.', name: 'Радиус магнита',     icon: '🧲', max: 10, base: 4000, mult: 1.65, value: l => 1.2 + l * 0.28, req: 'magnet',   fmt: v => `${v.toFixed(1)} м` },
+  hens:         { desc: 'Сколько кур живёт в курятнике — чем больше, тем чаще яйца.', name: 'Куры в курятнике', icon: '🐔', max: 5, base: 900, mult: 1.8, value: l => 3 + l, req: 'coop', fmt: v => `${v} кур` },
+  cows:         { desc: 'Сколько коров в коровнике — чем больше, тем чаще молоко.', name: 'Коровы в коровнике', icon: '🐄', max: 3, base: 5000, mult: 2.0, value: l => 2 + l, req: 'barn', fmt: v => `${v} ${v < 5 ? 'коровы' : 'коров'}` },
   luck:         { desc: 'Шанс, что попадётся игла редкой породы.', name: 'Удача (редкие иглы)', icon: '🍀', max: 20, base: 800,  mult: 1.65, value: l => l,                         fmt: v => `+${v * 6}%` },
 };
 
@@ -126,6 +130,8 @@ export const QUEST_TYPES = [
   { type: 'crow',   base: 1,   step: 0,   text: () => 'Прогони ворону-воришку' },
   { type: 'golden', base: 60,  step: 20,  text: n => `Продай ${n} соломинок в «Золотой час»` },
   { type: 'chicken',base: 2,   step: 0,   text: n => `Покорми курицу ${n} раза (нажми на неё)` },
+  { type: 'eggs',   base: 6,   step: 2,   text: n => `Собери ${n} яиц в курятнике`, req: s => (s.buildings || []).some(b => b.t === 'coop') },
+  { type: 'milk',   base: 2,   step: 1,   text: n => `Надои ${n} бидона молока`, req: s => (s.buildings || []).some(b => b.t === 'barn') },
   { type: 'harvest',base: 3,   step: 1,   text: n => `Собери урожай с грядок ${n} раз`, req: s => (s.buildings || []).some(b => b.t === 'bed') },
 ];
 
@@ -147,5 +153,8 @@ export const ACHIEVEMENTS = [
   { id: 'streak7',  name: 'Неделя на ферме',    icon: '📅', ash: 4, check: s => (s.streak?.count || 0) >= 7 },
   { id: 'harvest1', name: 'Первый урожай',      icon: '🌱', ash: 1, check: s => (s.stats.harvests || 0) >= 1 },
   { id: 'harvest100', name: 'Фермер',           icon: '👨‍🌾', ash: 4, check: s => (s.stats.harvests || 0) >= 100 },
+  { id: 'egg1',     name: 'Свежие яйца',        icon: '🥚', ash: 1, check: s => (s.stats.eggs || 0) >= 1 },
+  { id: 'egg200',   name: 'Птичница',           icon: '🐔', ash: 3, check: s => (s.stats.eggs || 0) >= 200 },
+  { id: 'milk1',    name: 'Парное молоко',      icon: '🥛', ash: 2, check: s => (s.stats.milk || 0) >= 1 },
   { id: 'quests10', name: 'Исполнительный',     icon: '📋', ash: 3, check: s => (s.stats.quests || 0) >= 10 },
 ];

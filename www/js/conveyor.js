@@ -176,7 +176,7 @@ export function classify(conveyors, at, isFeederDock) {
     if (c.shape === 'corner') { c.open[2] = false; if (c.mirror) { c.open[1] = true; } else { c.open[3] = true; } }
     // в зеркальной клетке локальные «право/лево» меняются местами
     if (c.mirror) { const t = c.open[1]; c.open[1] = c.open[3]; c.open[3] = t; }
-    c.open[0] = !!front && (front.type === 'conveyor' || front.type === 'seller');
+    c.open[0] = !!front && (front.type === 'conveyor' || front.type === 'seller' || front.type === 'coop' || front.type === 'barn');
     c.toSeller = !!front && front.type === 'seller';
   }
 }

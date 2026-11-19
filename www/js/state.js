@@ -26,6 +26,7 @@ function freshState() {
     player: null,           // {x, y, z}
     stats: { straws: 0, needles: 0, stacks: 0, earned: 0, melted: 0, finds: 0, crows: 0, quests: 0, hand: 0, harvests: 0 },
     crops: { wheat: 0, carrot: 0, sunflower: 0 }, // урожай при себе (продаётся в скупке)
+    goods: { egg: 0, milk: 0 },  // яйца и молоко при себе (продаются в скупке)
     seed: 'wheat',          // какие семена сажать на пустую грядку
     seenTips: {},           // подсказки-обучалки, которые уже показывались (каждая — один раз)
     // прогресс-фичи
@@ -53,7 +54,7 @@ export function loadState() {
     const data = JSON.parse(raw);
     const base = freshState();
     Object.assign(state, base, data);
-    for (const k of ['upgrades', 'owned', 'stats', 'settings', 'admin', 'perks', 'album', 'achievements', 'crops']) state[k] = Object.assign(base[k], data[k] || {});
+    for (const k of ['upgrades', 'owned', 'stats', 'settings', 'admin', 'perks', 'album', 'achievements', 'crops', 'goods']) state[k] = Object.assign(base[k], data[k] || {});
     return true;
   } catch (e) {
     console.warn('load failed', e);

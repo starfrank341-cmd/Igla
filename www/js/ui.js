@@ -101,7 +101,8 @@ export class UI {
     this.setText('needleFound', `${found}/${state.stackNeedles}`);
     this.setText('carried', String(state.carried.length));
     $('carriedPill').classList.toggle('hidden', !state.carried.length);
-    const crops = CROP_ORDER.filter(c => state.crops[c] > 0).map(c => `${CROPS[c].icon}${state.crops[c]}`).join(' ');
+    const crops = CROP_ORDER.filter(c => state.crops[c] > 0).map(c => `${CROPS[c].icon}${state.crops[c]}`)
+      .concat([['egg', '🥚'], ['milk', '🥛']].filter(([k]) => state.goods && state.goods[k] > 0).map(([k, i]) => `${i}${state.goods[k]}`)).join(' ');
     this.setText('crops', crops);
     $('cropsPill').classList.toggle('hidden', !crops);
     const totalStraws = g.stack.total * STACK.straws;
@@ -423,6 +424,7 @@ export class UI {
         <button data-act="adm:golden">✨ Золотой час</button>
         <button data-act="adm:merchant">🛒 Торговец</button>
         <button data-act="adm:ripe">🌾 Урожай созрел</button>
+        <button data-act="adm:animals">🐄 Накормить животных</button>
         <button data-act="adm:unlockCrops">🌻 Все семена</button>
         <button data-act="adm:rain">🌧️ Погода дальше</button>
         <button data-act="adm:crow">🐦 Ворона</button>

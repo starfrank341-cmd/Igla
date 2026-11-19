@@ -12,6 +12,7 @@ import { ViewModel } from './viewmodel.js';
 import { Haystack } from './haystack.js';
 import { Needles, rollQuality } from './needles.js';
 import { Buildings } from './buildings.js';
+import { LIVESTOCK, GOODS, animalsIn, tickProduction, secondsToNext } from './livestock.js';
 import { Player } from './player.js';
 import { Controls } from './input.js';
 import { UI, fmt, fmtTime } from './ui.js';
@@ -54,7 +55,9 @@ const buildings = new Buildings(scene, stack);
 // под постройками нет травы, цветов и кустов (пересчёт — не чаще раза за кадр)
 let groundDirty = true;
 buildings.onChange = () => { groundDirty = true; };
+buildings.animalCount = b => animalsIn(b, up);   // сколько кур/коров (улучшения «Куры», «Коровы»)
 const player = new Player(scene);
+buildings.viewer = player.pos;   // животных анимируем только рядом с игроком
 const finds = new Finds(scene, stack);
 const quests = new Quests();
 const events = new Events(scene);
@@ -257,6 +260,7 @@ const game = {
     buildings.place(b.type, b.x, b.z, b.dir);
     sfx.build();
     if (b.type === 'conveyor') quests.track('build');
+    if (LIVESTOCK[b.type]) ui.tip('feedAnimals', `${BUILDINGS[b.type].icon} Животных надо кормить соломой: нажми на постройку с полной корзиной или проведи к ней конвейер. Готовую продукцию забирай нажатием`);
     if (b.type !== 'conveyor') this.buildCancel();
     this.save();
   },
@@ -366,6 +370,7 @@ const game = {
       case 'ash': state.ash += 10; break;
       case 'golden': events.goldenT = 0; break;
       case 'merchant': events.merchantT = 0; break;
+      case 'animals': for (const b of buildings.list) if (LIVESTOCK[b.type]) { b.feed = LIVESTOCK[b.type].feedCap; b.prod = LIVESTOCK[b.type].cap - 2; b.ts = Date.now(); } break;
       case 'ripe': for (const b of buildings.farm.beds) if (b.crop) { b.crop.p = 1; b.crop.ts = Date.now(); } buildings.farm.dirty = true; break;
       case 'unlockCrops': state.stats.harvests = Math.max(state.stats.harvests || 0, 20); break;
       case 'rain': weather.timer = 0; break;
@@ -812,6 +817,10 @@ function interactBuilding(b) {
     case 'bed':
       tapBed(b);
       return;
+    case 'coop':
+    case 'barn':
+      tapLivestock(b);
+      return;
     case 'cauldron':
       if (!state.carried.length) {
         ui.toast(`🫕 Котёл: переплавлено ${state.meltedThisStack}/${state.stackNeedles} игл стога. Найди остальные!`, 'info');
@@ -850,6 +859,13 @@ function sellCrops(worldPos) {
     if (!k) continue;
     money += k * CROPS[c].price * incomeMult();
     n += k; state.crops[c] = 0;
+  }
+  // яйцо/молоко стоит дороже съеденной на него соломы (в mult раз) — кормить выгоднее, чем продавать солому
+  for (const [g, d] of Object.entries(GOODS)) {
+    const k = state.goods[g] || 0;
+    if (!k) continue;
+    money += k * d.cost * d.mult * strawValue() / (runtime.golden ? 2 : 1);
+    n += k; state.goods[g] = 0;
   }
   if (!n) return 0;
   money = Math.round(money);
@@ -902,6 +918,44 @@ function tapBed(b) {
   const d = CROPS[b.crop.c];
   if (w) { sfx.water(); tmpV.set(b.cx, 0.7, b.cz).project(camera); ui.float(`💧 ${fmtTime(f.timeLeft(b))}`, (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight, '#8fd0ff'); game.save(); }
   else ui.toast(`${d.icon} ${d.name}: созреет через ${fmtTime(f.timeLeft(b))}${b.crop.w ? ' (полито 💧)' : ''}`, 'info');
+}
+
+// курятник/коровник: забрать продукцию, затем насыпать солому из корзины в кормушку
+function tapLivestock(b) {
+  const L = LIVESTOCK[b.type], n = animalsIn(b, up);
+  tickProduction(b, n);
+  tmpV.set(b.cx, 1.3, b.cz).project(camera);
+  const sx = (tmpV.x * 0.5 + 0.5) * innerWidth, sy = (-tmpV.y * 0.5 + 0.5) * innerHeight;
+  let did = false;
+  if (b.prod > 0) {
+    const k = b.prod;
+    b.prod = 0;
+    state.goods[L.product] = (state.goods[L.product] || 0) + k;
+    const st = L.product === 'egg' ? 'eggs' : 'milk';
+    state.stats[st] = (state.stats[st] || 0) + k;
+    quests.track(st, k);
+    quests.checkAchievements();
+    sfx.harvest(); vibrate(15);
+    ui.float(`+${k} ${L.icon}`, sx, sy, '#fff2c0');
+    ui.tip('sellGoods', `${L.icon} Яйца и молоко продаются в скупке — нажми на неё`);
+    did = true;
+  }
+  const room = Math.floor(L.feedCap - b.feed);
+  if (state.basket > 0 && room > 0) {
+    const k = Math.min(state.basket, room);
+    state.basket -= k; b.feed += k;
+    sfx.scoop();
+    ui.float(`🌾 +${k}`, sx, sy + (did ? 34 : 0), '#e8c35a');
+    did = true;
+  }
+  if (!did) {
+    const next = secondsToNext(b, n);
+    const who = b.type === 'coop' ? `🐔 Кур: ${n}` : `🐄 Коров: ${n}`;
+    if (b.feed < L.cost) ui.toast(`${who}. Кормушка пуста — принеси соломы в корзине или проведи конвейер`, 'warn');
+    else if (b.prod >= L.cap) ui.toast(`${who}. Всё заполнено — забери продукцию`, 'info');
+    else ui.toast(`${who}. Корма: ${Math.floor(b.feed)}/${L.feedCap}. Следующее ${L.one} через ${fmtTime(next)}`, 'info');
+  }
+  game.save();
 }
 
 function tapBuild(ray) {
