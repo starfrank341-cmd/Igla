@@ -47,6 +47,11 @@ if (M === 'merchant') {
     B.animalCount = b => b.type === 'coop' ? 6 : 3;
     P('coop', 0, 0, 0, { f: 300, q: 9 }); P('barn', 3, 0, 0, { f: 900, q: 8 });
   }
+  if (M === 'cow') { // одна корова крупно (без коровника вокруг): ?pose=walk|graze
+    B.animalCount = () => 1;
+    P('barn', 0, 0, 0, { f: 900, q: 0 });
+    window.__cowBarn = B.list[0];
+  }
   if (M === 'farm') { // все культуры на всех стадиях: ряды — культуры, столбцы — стадии (+ пустая и политая)
     const now = Date.now();
     ['wheat', 'carrot', 'sunflower'].forEach((c, row) => {
@@ -58,7 +63,12 @@ if (M === 'merchant') {
   if (M === 'animals') { const a = new Animals(scene, fakeStack); a.setChickenCount(1); a.chickens[0].m.position.set(-0.6, 0, 0); a.cat.position.set(0.6, 0, 0); a.crow.visible = true; a.crow.position.set(0, 0.6, 0.8); updater = (t) => {}; }
   const t0 = performance.now();
   updater = (t) => { try { B.update(0.016, t); } catch (e) {}
-    if (M === 'vehicle') for (const d of B.docks) { d.vehicle.hay = 40; d.vehicle.group.position.set(0, 0, 0); d.vehicle.group.rotation.set(0, 0, 0); } };
+    if (M === 'vehicle') for (const d of B.docks) { d.vehicle.hay = 40; d.vehicle.group.position.set(0, 0, 0); d.vehicle.group.rotation.set(0, 0, 0); }
+    if (M === 'cow') { const b = window.__cowBarn, pose = q.get('pose') || 'stand';
+      for (const ch of b.group.children) ch.visible = Object.values(b.cow).includes(ch);
+      const c = b.cowAI[0]; if (c) { c.x = 0; c.z = 0; c.yaw = 0; c.wait = 99;
+        if (pose === 'walk') { c.moving = true; c.tx = 5; c.tz = 0; } else { c.moving = false; }
+        if (pose === 'graze') { c.neck = -0.95; c.head = -0.55; } else if (pose === 'stand') { c.neck = 0.12; c.head = 0.1; } } } };
 }
 
 const yaw = +(q.get('yaw') ?? 0.7), pitch = +(q.get('pitch') ?? 0.35), dist = +(q.get('dist') ?? 6);

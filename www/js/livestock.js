@@ -9,10 +9,11 @@ import { hayClumpGeometry, hayClumpMaterial } from './haystack.js';
 // period — секунд на 1 продукт для ОДНОГО животного (несколько животных — быстрее), cost — соломинок на продукт,
 // cap — сколько продукции копится, feedCap — вместимость кормушки, mult — продукт дороже съеденной соломы во столько раз
 export const LIVESTOCK = {
-  coop: { product: 'egg', name: 'Яйца', one: 'яйцо', icon: '🥚', period: 60, cost: 5, cap: 24, feedCap: 400, mult: 2.5, base: 3 },
-  barn: { product: 'milk', name: 'Молоко', one: 'бидон молока', icon: '🥛', period: 150, cost: 20, cap: 12, feedCap: 1200, mult: 2.6, base: 2 },
+  coop: { product: 'egg', name: 'Яйца', one: 'яйцо', icon: '🥚', period: 30, cost: 5, cap: 40, feedCap: 800, mult: 6 },
+  barn: { product: 'milk', name: 'Молоко', one: 'бидон молока', icon: '🥛', period: 60, cost: 20, cap: 20, feedCap: 2400, mult: 7 },
 };
-export const GOODS = { egg: { icon: '🥚', name: 'Яйца', cost: 5, mult: 2.5 }, milk: { icon: '🥛', name: 'Молоко', cost: 20, mult: 2.6 } };
+// цена продукта = cost × mult × цена соломы: кормить животных в 6–7 раз выгоднее, чем продавать ту же солому
+export const GOODS = { egg: { icon: '🥚', name: 'Яйца', cost: 5, mult: 6 }, milk: { icon: '🥛', name: 'Молоко', cost: 20, mult: 7 } };
 
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
 const _e = new THREE.Euler(), _c = new THREE.Color(), UP = new THREE.Vector3(0, 1, 0);
@@ -72,53 +73,191 @@ export function henGeometry() {
   ]);
 }
 
-// ---------- корова (смотрит по +X), ~1.25 м длиной: туловище и голова отдельно (голова опускается — щиплет траву) ----------
-const COW_W = 0xf3f0e8, COW_B = 0x1e1c1b, PINK = 0xe8a3a0, HOOF = 0x2e2620;
-// чёрные пятна по «шуму» на поверхности — у каждой коровы одинаковые, но красивые и не однородные
-function spots(seed) {
-  return (x, y, z) => {
-    const n = Math.sin(x * 7.1 + seed) * Math.cos(z * 6.3 - seed * 0.7) + Math.sin(y * 8.2 + x * 3.1 + seed * 1.3) * 0.7 + Math.sin(z * 11 + y * 5) * 0.25;
-    return n > 0.55 ? COW_B : COW_W;
-  };
-}
-export function cowBodyGeometry() {
-  const sp = spots(1.7);
-  const parts = [
-    { geo: new THREE.SphereGeometry(0.3, 28, 20), color: sp, m: M(0, 0.62, 0, 0, 0, 0, 1.55, 0.92, 0.78) },       // туловище
-    { geo: new THREE.SphereGeometry(0.24, 22, 16), color: sp, m: M(-0.3, 0.66, 0, 0, 0, 0, 1, 0.98, 0.95) },       // круп
-    { geo: new THREE.SphereGeometry(0.23, 22, 16), color: sp, m: M(0.28, 0.66, 0, 0, 0, 0, 1, 1, 0.92) },          // грудь/холка
-    capsule(V(0.36, 0.72, 0), V(0.5, 0.8, 0), 0.13, sp),                                                          // шея
-    { geo: new THREE.SphereGeometry(0.11, 12, 9), color: PINK, m: M(-0.2, 0.38, 0, 0, 0, 0, 1.1, 0.75, 1) },       // вымя
-  ];
-  for (const [x, z] of [[-0.25, 0.05], [-0.25, -0.05], [-0.15, 0.05], [-0.15, -0.05]]) parts.push(capsule(V(x, 0.33, z), V(x, 0.27, z), 0.014, PINK, 5));
-  // ноги: бедро → колено → копыто
-  for (const [x, z, back] of [[0.3, 0.13, 0], [0.3, -0.13, 0], [-0.33, 0.13, 1], [-0.33, -0.13, 1]]) {
-    const knee = V(x + (back ? -0.03 : 0.02), 0.28, z);
-    parts.push(capsule(V(x, 0.56, z), knee, back ? 0.075 : 0.065, sp));
-    parts.push(capsule(knee, V(x, 0.07, z), 0.045, COW_W));
-    parts.push({ geo: new THREE.CylinderGeometry(0.048, 0.055, 0.07, 8), color: HOOF, m: M(x, 0.035, z) });
+// ---------- корова (смотрит по +X) ----------
+// Гладкие формы: туловище, шея и ноги — параметрические «трубки» (одна поверхность без швов),
+// голова — из сглаженных эллипсоидов. Части, которые двигаются, — отдельные InstancedMesh:
+// туловище, шея (опускается), голова (кивает), передние и задние ноги (шагают), хвост (машет).
+// Пятна голштинской масти рисует шейдер по координатам модели (чёткие края, у каждой коровы свои):
+// вершины, окрашенные в «маркер» COW_SPOT, получают пятна; остальные — свой цвет.
+const COW_SPOT = 0xff00ff, COW_W = 0xf2eee6, COW_B = 0x1c1a19, PINK = 0xe8ada2, HOOF = 0x2f2620, HORN = 0xeee2c4;
+const NB = V(0.22, 0.62, 0);        // основание шеи (шарнир) в координатах туловища
+const NE = V(0.33, 0.22, 0);        // конец шеи — шарнир головы (в координатах шеи)
+const LEG_F = [V(0.25, 0.5, 0.095), V(0.25, 0.5, -0.095)];   // плечевые шарниры
+const LEG_R = [V(-0.3, 0.55, 0.1), V(-0.3, 0.55, -0.1)]; // тазобедренные
+const TAIL = V(-0.47, 0.7, 0);
+const gauss = (u, c, w) => Math.exp(-((u - c) * (u - c)) / (w * w));
+
+// трубка: fn(u, v) → точка (u∈[0,1] вдоль, v∈[0,2π) вокруг); торцы закрыты; нормали — общие у соседних граней (без швов)
+function tube(fn, U, Vn, colorFn) {
+  const pos = [], col = [], idx = [], c = new THREE.Color();
+  for (let i = 0; i <= U; i++) {
+    const u = i / U;
+    for (let j = 0; j < Vn; j++) {
+      const v = j / Vn * Math.PI * 2, p = fn(u, v);
+      pos.push(p.x, p.y, p.z); c.set(colorFn(u, v)); col.push(c.r, c.g, c.b);
+    }
   }
-  // хвост с кисточкой
-  parts.push(capsule(V(-0.52, 0.76, 0), V(-0.57, 0.36, 0), 0.016, COW_W, 6));
-  parts.push({ geo: new THREE.SphereGeometry(0.04, 8, 6), color: COW_B, m: M(-0.575, 0.32, 0, 0, 0, 0, 0.8, 1.5, 0.8) });
-  return merge(parts);
+  for (let i = 0; i < U; i++) for (let j = 0; j < Vn; j++) {
+    const a = i * Vn + j, b = i * Vn + (j + 1) % Vn, cc = (i + 1) * Vn + j, d = (i + 1) * Vn + (j + 1) % Vn;
+    idx.push(a, b, cc, b, d, cc);
+  }
+  for (const [ring, flip] of [[0, true], [U, false]]) {      // торцы: веер из центра кольца
+    let cx = 0, cy = 0, cz = 0;
+    for (let j = 0; j < Vn; j++) { const k = (ring * Vn + j) * 3; cx += pos[k]; cy += pos[k + 1]; cz += pos[k + 2]; }
+    const ci = pos.length / 3;
+    pos.push(cx / Vn, cy / Vn, cz / Vn); col.push(col[ring * Vn * 3], col[ring * Vn * 3 + 1], col[ring * Vn * 3 + 2]);
+    for (let j = 0; j < Vn; j++) { const a = ring * Vn + j, b = ring * Vn + (j + 1) % Vn; if (flip) idx.push(ci, b, a); else idx.push(ci, a, b); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // нормали должны смотреть наружу: проверяем на среднем кольце
+  const mid = (U >> 1) * Vn, P = g.attributes.position, N = g.attributes.normal;
+  let ax = 0, ay = 0, az = 0;
+  for (let j = 0; j < Vn; j++) { ax += P.getX(mid + j); ay += P.getY(mid + j); az += P.getZ(mid + j); }
+  const out = (P.getX(mid) - ax / Vn) * N.getX(mid) + (P.getY(mid) - ay / Vn) * N.getY(mid) + (P.getZ(mid) - az / Vn) * N.getZ(mid);
+  if (out < 0) { for (let k = 0; k < idx.length; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } g.setIndex(idx); g.computeVertexNormals(); }
+  return g;
 }
-// голова: начало координат — у основания (на конце шеи), морда вперёд по +X
+// конечность вдоль сглаженной ломаной в плоскости XY: knots [[x, y, радиус], ...]; kz — сплюснутость сечения
+function limb(knots, colorFn, U = 22, Vn = 14, kz = 1) {
+  const curve = new THREE.CatmullRomCurve3(knots.map(k => V(k[0], k[1], 0)), false, 'centripetal');
+  const rAt = u => {
+    const f = u * (knots.length - 1), i = Math.min(knots.length - 2, Math.floor(f)), t = f - i, s = t * t * (3 - 2 * t);
+    return knots[i][2] * (1 - s) + knots[i + 1][2] * s;
+  };
+  const p = new THREE.Vector3(), T = new THREE.Vector3();
+  return tube((u, v) => {
+    curve.getPoint(u, p); curve.getTangent(u, T);
+    const r = rAt(u);
+    return V(p.x - T.y * Math.cos(v) * r, p.y + T.x * Math.cos(v) * r, Math.sin(v) * r * kz);
+  }, U, Vn, colorFn);
+}
+
+export function cowBodyGeometry() {
+  const body = tube((u, v) => {
+    const e = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.3);
+    const dy = Math.sin(v), dz = Math.cos(v);
+    const top = 0.2 + 0.03 * gauss(u, 0.84, 0.09) + 0.022 * gauss(u, 0.15, 0.07) - 0.014 * gauss(u, 0.5, 0.16);  // холка, маклоки, прогиб спины
+    const bot = 0.245 + 0.04 * Math.sin(Math.PI * u);                                                             // округлое брюхо
+    const wid = 0.2 + 0.02 * Math.sin(Math.PI * u) + 0.018 * gauss(u, 0.15, 0.08);
+    const ridge = 1 - 0.22 * Math.pow(Math.max(0, dy), 3);                                                        // хребет уже боков
+    const hip = 0.03 * gauss(u, 0.15, 0.06) * Math.max(0, dy) * dz * dz;                                          // выступающие маклоки
+    return V(-0.5 + 0.92 * u, 0.6 + ((dy > 0 ? top : bot) * dy + hip) * e, wid * dz * e * ridge);
+  }, 48, 30, () => COW_SPOT);
+  const parts = [{ geo: body, color: null }];
+  // вымя с сосками
+  parts.push({ geo: new THREE.SphereGeometry(0.1, 18, 12), color: PINK, m: M(-0.17, 0.34, 0, 0, 0, 0, 1.15, 0.72, 1) });
+  for (const [x, z] of [[-0.21, 0.045], [-0.21, -0.045], [-0.12, 0.045], [-0.12, -0.045]]) parts.push(capsule(V(x, 0.3, z), V(x, 0.24, z), 0.013, PINK, 6));
+  return mergeKeep(parts);
+}
+export function cowNeckGeometry() {
+  const neck = limb([[-0.06, -0.05, 0.16], [0.13, 0.08, 0.14], [0.34, 0.22, 0.105]], () => COW_SPOT, 12, 22, 0.78);
+  const parts = [{ geo: neck, color: null }];
+  parts.push({ geo: new THREE.SphereGeometry(0.1, 16, 12), color: COW_SPOT, m: M(0.08, -0.07, 0, 0, 0, -0.5, 1.15, 0.8, 0.5) });   // подгрудок
+  // кожаный ошейник с медным колокольчиком
+  const d = V(0.2, 0.14, 0).normalize(), cpos = V(0.15, 0.085, 0);
+  const tor = new THREE.TorusGeometry(0.128, 0.017, 6, 26);
+  parts.push({ geo: tor, color: 0x6b3b1d, m: new THREE.Matrix4().compose(cpos, new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), d), V(1, 0.82, 1)) });
+  const down = V(d.y, -d.x, 0);
+  const bp = cpos.clone().addScaledVector(down, 0.15);
+  parts.push({ geo: new THREE.CylinderGeometry(0.018, 0.032, 0.055, 12), color: 0xd4a23c, m: M(bp.x, bp.y, 0, 0, 0, 0.35) });
+  parts.push({ geo: new THREE.SphereGeometry(0.012, 8, 6), color: 0x6a4a14, m: M(bp.x + 0.008, bp.y - 0.03, 0) });
+  return mergeKeep(parts);
+}
+// голова: начало — шарнир на конце шеи; морда вперёд-вниз
 export function cowHeadGeometry() {
   const parts = [
-    { geo: new THREE.SphereGeometry(0.12, 14, 11), color: COW_B, m: M(0.07, 0.02, 0, 0, 0, -0.35, 1.25, 0.9, 0.85) },  // голова
-    { geo: new THREE.SphereGeometry(0.075, 10, 8), color: COW_W, m: M(0.13, 0.02, 0, 0, 0, -0.5, 1.4, 0.55, 0.62) },   // белая проточина
-    { geo: new THREE.SphereGeometry(0.075, 12, 9), color: PINK, m: M(0.21, -0.07, 0, 0, 0, -0.4, 0.95, 0.8, 1.1) },    // нос-морда
-    { geo: new THREE.SphereGeometry(0.014, 6, 4), color: 0x5a2a2a, m: M(0.27, -0.06, 0.03) },                         // ноздри
-    { geo: new THREE.SphereGeometry(0.014, 6, 4), color: 0x5a2a2a, m: M(0.27, -0.06, -0.03) },
+    { geo: new THREE.SphereGeometry(0.1, 22, 16), color: COW_B, m: M(0.04, 0.01, 0, 0, 0, -0.2, 1.15, 1, 0.95) },          // лоб и затылок
+    { geo: new THREE.SphereGeometry(0.085, 22, 16), color: COW_B, m: M(0.14, -0.05, 0, 0, 0, -0.55, 1.35, 0.9, 0.82) },    // лицо
+    { geo: new THREE.SphereGeometry(0.074, 22, 16), color: PINK, m: M(0.23, -0.12, 0, 0, 0, -0.5, 0.85, 0.85, 1.12) },     // морда
+    { geo: new THREE.SphereGeometry(0.05, 16, 12), color: 0xf4efe6, m: M(0.12, 0.0, 0, 0, 0, -0.6, 0.55, 1.7, 0.62) },     // белая проточина
+    { geo: new THREE.SphereGeometry(0.013, 8, 6), color: 0x6a3030, m: M(0.282, -0.125, 0.032) },                          // ноздри
+    { geo: new THREE.SphereGeometry(0.013, 8, 6), color: 0x6a3030, m: M(0.282, -0.125, -0.032) },
+    { geo: new THREE.BoxGeometry(0.06, 0.004, 0.07), color: 0x7a4040, m: M(0.22, -0.172, 0, 0, 0, -0.5) },                // линия рта
   ];
   for (const s of [1, -1]) {
-    parts.push({ geo: new THREE.SphereGeometry(0.02, 8, 6), color: 0x111111, m: M(0.1, 0.07, s * 0.085) });                      // глаза
-    parts.push({ geo: new THREE.SphereGeometry(0.05, 8, 6), color: COW_B, m: M(0.0, 0.07, s * 0.13, s * 0.4, 0, 0, 0.55, 0.3, 1) }); // уши
-    parts.push({ geo: new THREE.SphereGeometry(0.03, 8, 6), color: PINK, m: M(0.005, 0.068, s * 0.14, s * 0.4, 0, 0, 0.45, 0.2, 0.8) });
-    parts.push({ geo: new THREE.ConeGeometry(0.018, 0.08, 6), color: 0xefe3c4, m: M(0.03, 0.13, s * 0.06, s * -0.6, 0, -0.2) });  // рожки
+    parts.push({ geo: new THREE.SphereGeometry(0.024, 12, 10), color: 0x141210, m: M(0.075, 0.035, s * 0.083) });          // глаза
+    parts.push({ geo: new THREE.SphereGeometry(0.007, 6, 5), color: 0xffffff, m: M(0.088, 0.046, s * 0.1) });             // блик
+    parts.push({ geo: new THREE.SphereGeometry(0.065, 16, 12), color: COW_B, m: M(-0.01, 0.05, s * 0.135, s * 0.4, 0, 0.1, 0.26, 0.5, 1) });   // уши — раковиной вперёд
+    parts.push({ geo: new THREE.SphereGeometry(0.05, 14, 10), color: PINK, m: M(0.004, 0.05, s * 0.142, s * 0.4, 0, 0.1, 0.14, 0.4, 0.88) });
+    parts.push({ geo: new THREE.ConeGeometry(0.018, 0.07, 10), color: HORN, m: M(0.0, 0.105, s * 0.065, s * -0.85, 0, 0.2) });   // рожки
   }
-  return merge(parts);
+  for (let i = 0; i < 4; i++) parts.push({ geo: new THREE.ConeGeometry(0.018, 0.05, 6), color: COW_B, m: M(0.02 + i * 0.012, 0.1, (i - 1.5) * 0.02, (i - 1.5) * 0.3, 0, -0.3) });   // чёлка
+  return mergeKeep(parts);
+}
+function legGeometry(knots, hoofTop, hoofBot) {
+  const leg = limb(knots, u => u < 0.2 ? COW_SPOT : COW_W, 26, 14);
+  const parts = [{ geo: leg, color: null }];
+  const x = knots[knots.length - 1][0];
+  parts.push({ geo: new THREE.CylinderGeometry(0.04, 0.05, hoofTop - hoofBot, 14), color: HOOF, m: M(x, (hoofTop + hoofBot) / 2, 0) });
+  parts.push({ geo: new THREE.BoxGeometry(0.03, hoofTop - hoofBot - 0.004, 0.006), color: 0x120e0b, m: M(x + 0.032, (hoofTop + hoofBot) / 2, 0) });   // раздвоенное копыто
+  return mergeKeep(parts);
+}
+export const cowFrontLegGeometry = () => legGeometry([[0, 0.14, 0.02], [0, 0.08, 0.066], [0.01, -0.1, 0.068], [0.02, -0.24, 0.05], [0.017, -0.28, 0.052], [0.01, -0.4, 0.036], [0.012, -0.43, 0.04], [0.02, -0.455, 0.037]], -0.45, -0.5);
+export const cowRearLegGeometry = () => legGeometry([[0, 0.14, 0.02], [0, 0.07, 0.09], [-0.01, -0.1, 0.095], [-0.05, -0.2, 0.066], [-0.075, -0.27, 0.055], [-0.06, -0.32, 0.043], [-0.04, -0.45, 0.036], [-0.035, -0.48, 0.04], [-0.02, -0.505, 0.037]], -0.5, -0.55);
+export function cowTailGeometry() {
+  const t = limb([[0, 0, 0.03], [-0.035, -0.045, 0.022], [-0.05, -0.15, 0.016], [-0.05, -0.3, 0.014], [-0.05, -0.38, 0.013]], () => COW_W, 16, 8);
+  return mergeKeep([{ geo: t, color: null }, { geo: new THREE.SphereGeometry(0.04, 12, 10), color: COW_B, m: M(-0.05, -0.43, 0, 0, 0, 0, 0.9, 1.9, 0.9) }]);
+}
+// как merge(), но color: null — оставить цвета вершин заготовки; нормали не пересчитываются
+function mergeKeep(parts) {
+  const pos = [], nrm = [], col = [];
+  for (const { geo, color, m } of parts) {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (m) g.applyMatrix4(m);
+    const P = g.attributes.position, N = g.attributes.normal, C = g.attributes.color;
+    if (color !== null) _c.set(color);
+    for (let i = 0; i < P.count; i++) {
+      pos.push(P.getX(i), P.getY(i), P.getZ(i)); nrm.push(N.getX(i), N.getY(i), N.getZ(i));
+      if (color === null) col.push(C.getX(i), C.getY(i), C.getZ(i)); else col.push(_c.r, _c.g, _c.b);
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.computeBoundingSphere();
+  return out;
+}
+// материал коровы: пятна по 3D-шуму (fbm) с мягким сглаженным краем; у каждой коровы (gl_InstanceID) свой рисунок
+let _cowMat = null;
+export function cowMaterial() {
+  if (_cowMat) return _cowMat;
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = 'varying vec3 vCowP;\nvarying float vCowSeed;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vCowP = position;
+      #ifdef USE_INSTANCING
+        vCowSeed = float(gl_InstanceID) * 7.31;
+      #else
+        vCowSeed = 0.0;
+      #endif`);
+    sh.fragmentShader = `varying vec3 vCowP;
+varying float vCowSeed;
+float cowH(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float cowN(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(cowH(i), cowH(i + vec3(1,0,0)), f.x), mix(cowH(i + vec3(0,1,0)), cowH(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(cowH(i + vec3(0,0,1)), cowH(i + vec3(1,0,1)), f.x), mix(cowH(i + vec3(0,1,1)), cowH(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+` + sh.fragmentShader.replace('#include <color_fragment>', `
+      vec3 cowC = vColor;
+      // маркер-пурпур → пятнистая шкура; на границе с белым цвет плавно смешан — восстанавливаем долю маркера по зелёному
+      float cowFam = step(0.8, cowC.r) * step(0.7, cowC.b);
+      float cowSpot = cowFam * clamp(1.0 - cowC.g / 0.855, 0.0, 1.0);
+      cowC = mix(cowC, vec3(0.888, 0.855, 0.79), cowFam);
+      vec3 cq = vCowP * 3.3 + vec3(vCowSeed, vCowSeed * 0.37, vCowSeed * 1.71);
+      float cn = cowN(cq) * 0.62 + cowN(cq * 2.3 + 11.0) * 0.27 + cowN(cq * 5.2 + 3.0) * 0.11;
+      float cw = fwidth(cn) * 1.3 + 0.004;
+      float cblk = smoothstep(0.55 - cw, 0.55 + cw, cn);
+      vec3 cowHide = mix(vec3(0.86, 0.83, 0.77), vec3(0.016, 0.014, 0.013), cblk);
+      diffuseColor.rgb *= mix(cowC, cowHide, cowSpot);`);
+  };
+  m.customProgramCacheKey = () => 'cowSpots1';
+  return (_cowMat = m);
 }
 
 // ---------- статусная табличка над постройкой (рисуется на canvas, иконки — векторные) ----------
@@ -282,6 +421,7 @@ export function makeCoop(b, mats) {
 }
 
 // ---------- коровник 3×3: навес с яслями, загон, поилка, бидоны ----------
+let _cowGeo = null;
 export function makeBarn(b, mats) {
   const g = new THREE.Group();
   const WOOD = 0x8a6038, DARK = 0x5e3f22;
@@ -339,9 +479,15 @@ export function makeBarn(b, mats) {
     c.position.set(SX1 + 0.18 + (i % 2) * 0.23, 0, 1.0 - Math.floor(i / 2) * 0.24);
     g.add(c); b.cans.push(c);
   }
-  b.cowBodies = new THREE.InstancedMesh(cowBodyGeometry(), mats.vcol, 5);
-  b.cowHeads = new THREE.InstancedMesh(cowHeadGeometry(), mats.vcol, 5);
-  for (const m of [b.cowBodies, b.cowHeads]) { m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); g.add(m); }
+  // коровы: каждая часть — InstancedMesh (геометрия общая для всех коровников)
+  const cm = cowMaterial();
+  if (!_cowGeo) _cowGeo = { body: cowBodyGeometry(), neck: cowNeckGeometry(), head: cowHeadGeometry(), fl: cowFrontLegGeometry(), rl: cowRearLegGeometry(), tail: cowTailGeometry() };
+  b.cow = {};
+  for (const [k, n] of [['body', 5], ['neck', 5], ['head', 5], ['fl', 10], ['rl', 10], ['tail', 5]]) {
+    const m = new THREE.InstancedMesh(_cowGeo[k], cm, n);
+    m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    g.add(m); b.cow[k] = m;
+  }
   b.cowAI = [];
   b.sign = makeSign();
   b.sign.position.set(0, 2.05, 0);
@@ -430,11 +576,11 @@ function animateHens(b, n, dt, time, hungry) {
   b.hens.instanceMatrix.needsUpdate = true;
 }
 
-const NECK = new THREE.Vector3(0.52, 0.81, 0);
 const COW_S = 0.8;   // корова чуть меньше натуральной — чтобы в загоне было просторно
+const _mb = new THREE.Matrix4(), _mn = new THREE.Matrix4(), _ml = new THREE.Matrix4(), _one = new THREE.Vector3(1, 1, 1);
 function animateCows(b, n, dt, time, hungry) {
-  const ai = b.cowAI, cnt = Math.min(n, 5);
-  while (ai.length < cnt) { const k = ai.length; ai.push({ x: 0.5 + (k % 2) * 0.3, z: -0.8 + k * 0.55, tx: 0, tz: 0, yaw: rnd(0, 6), wait: rnd(1, 4), graze: rnd(0, 1), moving: false }); }
+  const ai = b.cowAI, cnt = Math.min(n, 5), C = b.cow;
+  while (ai.length < cnt) { const k = ai.length; ai.push({ x: 0.5 + (k % 2) * 0.3, z: -0.8 + k * 0.55, tx: 0, tz: 0, yaw: rnd(0, 6), wait: rnd(1, 4), neck: 0, head: 0, phase: rnd(0, 6), stride: 0, swish: 0, moo: rnd(4, 20) }); }
   // коровы расходятся, если подошли вплотную
   for (let i = 0; i < cnt; i++) for (let j = i + 1; j < cnt; j++) {
     const a = ai[i], o = ai[j], dx = o.x - a.x, dz = o.z - a.z, d = Math.hypot(dx, dz) || 0.01;
@@ -445,9 +591,9 @@ function animateCows(b, n, dt, time, hungry) {
     const c = ai[i];
     c.wait -= dt;
     if (c.wait <= 0 && !c.moving) {
-      if (!hungry && Math.random() < 0.4) { c.tx = -0.42; c.tz = rnd(-0.8, 0.8); }   // к яслям
+      c.eat = !hungry && Math.random() < 0.4;
+      if (c.eat) { c.tx = -0.42; c.tz = rnd(-0.8, 0.8); }   // к яслям
       else { c.tx = rnd(0.0, 0.95); c.tz = rnd(-0.9, 0.9); }
-      // не наезжать на соседок
       for (let j = 0; j < cnt; j++) if (j !== i && Math.hypot(ai[j].x - c.tx, ai[j].z - c.tz) < 0.55) { c.tz = -c.tz; break; }
       c.moving = true;
     }
@@ -458,19 +604,41 @@ function animateCows(b, n, dt, time, hungry) {
       let dy = want - c.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
       c.yaw += dy * Math.min(1, dt * 1.5);
       if (d < 0.05) { c.moving = false; c.wait = rnd(4, 9); }
-      else if (Math.abs(dy) < 0.6) { const sp = 0.16 * dt; c.x += dx / d * Math.min(sp, d); c.z += dz / d * Math.min(sp, d); walk = 1; }
+      else { if (Math.abs(dy) < 0.6) { const sp = 0.16 * dt; c.x += dx / d * Math.min(sp, d); c.z += dz / d * Math.min(sp, d); } walk = 1; }   // разворот — тоже шагом
     }
-    // голова: идёт — поднята и чуть кивает; стоит — щиплет траву (или ест из яслей)
-    const target = walk ? 0.1 + Math.sin(time * 4 + i) * 0.06 : (Math.sin(time * 0.35 + i * 1.7) > -0.3 ? -0.95 : 0.05);
-    c.graze += (target - c.graze) * Math.min(1, dt * 1.6);
-    const sway = Math.sin(time * 1.3 + i) * 0.04;
+    // шаг: амплитуда плавно нарастает/спадает, фаза идёт только при ходьбе
+    c.stride += ((walk ? 1 : 0) - c.stride) * Math.min(1, dt * 4);
+    if (walk) c.phase += dt * 6.5;
+    // шея и голова: идёт — голова поднята; стоит — щиплет траву или ест из яслей, иногда поднимает голову и жуёт
+    const graze = !walk && Math.sin(time * 0.33 + i * 1.7) > -0.35;
+    const wantNeck = walk ? 0.05 + Math.sin(c.phase * 2) * 0.03 : graze ? (c.eat ? -0.55 : -0.95) : 0.12;
+    const wantHead = walk ? 0 : graze ? (c.eat ? -0.25 : -0.55) : 0.1 + Math.sin(time * 4 + i) * 0.03;
+    c.neck += (wantNeck - c.neck) * Math.min(1, dt * 1.8);
+    c.head += (wantHead - c.head) * Math.min(1, dt * 2.2);
+    // хвост: лениво качается, иногда резко отмахивается от мух
+    c.swish = Math.max(0, c.swish - dt);
+    if (c.swish <= 0 && Math.random() < dt * 0.15) c.swish = 1.2;
+    const tailZ = Math.sin(time * 1.6 + i * 2) * 0.12 + (c.swish > 0 ? Math.sin(c.swish * 9) * 0.6 : 0);
+    // туловище
+    const bob = Math.abs(Math.sin(c.phase)) * 0.012 * c.stride;
     _q.setFromEuler(_e.set(0, c.yaw, 0));
-    _m.compose(_p.set(c.x, walk ? Math.abs(Math.sin(time * 5 + i)) * 0.008 : 0, c.z), _q, _s.set(COW_S, COW_S, COW_S));
-    b.cowBodies.setMatrixAt(i, _m);
-    _m2.compose(NECK, _q.setFromEuler(_e.set(sway, sway * 2, c.graze)), _s.set(1, 1, 1));
-    _m2.premultiply(_m);
-    b.cowHeads.setMatrixAt(i, _m2);
+    _mb.compose(_p.set(c.x, bob, c.z), _q, _s.set(COW_S, COW_S, COW_S));
+    C.body.setMatrixAt(i, _mb);
+    // шея → голова
+    _mn.compose(NB, _q.setFromEuler(_e.set(Math.sin(time * 0.9 + i) * 0.04, Math.sin(time * 0.6 + i) * 0.12, c.neck)), _one).premultiply(_mb);
+    C.neck.setMatrixAt(i, _mn);
+    _ml.compose(NE, _q.setFromEuler(_e.set(0, 0, c.head)), _one).premultiply(_mn);
+    C.head.setMatrixAt(i, _ml);
+    // ноги: диагональные пары шагают вместе
+    const sw = 0.32 * c.stride;
+    for (let k = 0; k < 2; k++) {
+      const af = Math.sin(c.phase + (k ? Math.PI : 0)) * sw, ar = Math.sin(c.phase + (k ? 0 : Math.PI)) * sw;
+      _ml.compose(LEG_F[k], _q.setFromEuler(_e.set(0, 0, af)), _one).premultiply(_mb); C.fl.setMatrixAt(i * 2 + k, _ml);
+      _ml.compose(LEG_R[k], _q.setFromEuler(_e.set(0, 0, ar)), _one).premultiply(_mb); C.rl.setMatrixAt(i * 2 + k, _ml);
+    }
+    _ml.compose(TAIL, _q.setFromEuler(_e.set(tailZ, 0, -0.08 + Math.sin(time * 1.1 + i) * 0.05)), _one).premultiply(_mb);
+    C.tail.setMatrixAt(i, _ml);
   }
-  b.cowBodies.count = b.cowHeads.count = cnt;
-  b.cowBodies.instanceMatrix.needsUpdate = b.cowHeads.instanceMatrix.needsUpdate = true;
+  for (const k of ['body', 'neck', 'head', 'tail']) { C[k].count = cnt; C[k].instanceMatrix.needsUpdate = true; }
+  for (const k of ['fl', 'rl']) { C[k].count = cnt * 2; C[k].instanceMatrix.needsUpdate = true; }
 }

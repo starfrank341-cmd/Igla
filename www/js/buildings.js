@@ -1139,8 +1139,16 @@ export class Buildings {
         const n = this.animalCount ? this.animalCount(b) : 3;
         if (this.lsTick) tickProduction(b, n);
         const v = this.viewer;
-        const near = !v || Math.hypot(b.cx - v.x, b.cz - v.z) < 38;
+        const dist = v ? Math.hypot(b.cx - v.x, b.cz - v.z) : 99;
+        const near = !v || dist < 38;
         animateLivestock(b, n, dt, time, near);
+        // голоса: куры квохчут часто, коровы мычат реже (голодные — чаще); слышно только рядом
+        b.voiceT = (b.voiceT ?? 2 + Math.random() * 4) - dt;
+        if (b.voiceT <= 0) {
+          const hungry = b.feed < LIVESTOCK[b.type].cost;
+          b.voiceT = b.type === 'coop' ? 5 + Math.random() * 7 : (hungry ? 8 : 14) + Math.random() * 12;
+          if (n > 0 && dist < 26 && this.onAnimalSound) this.onAnimalSound(b, dist);
+        }
       }
     }
   }

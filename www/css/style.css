@@ -610,3 +610,21 @@ button.wide.danger { background: #5a2418; border-color: #7a3424; }
 .bb button { background: var(--wood-2); border: 1px solid var(--wood-edge); color: var(--cream); box-shadow: 0 2px 0 rgba(0,0,0,.5); }
 #bOk { background: linear-gradient(180deg, #5f8f3a, #456d27); border-color: #2e4b1a; box-shadow: 0 2px 0 #22381a, inset 0 1px 0 rgba(230,255,190,.18); color: #f6f1dc; }
 #bCancel { background: linear-gradient(180deg, #7a3426, #5a2418); border-color: #3a160e; color: #f3dccb; }
+
+/* ===== левая колонка: подсказки и уведомления сбоку, а не посреди экрана ===== */
+#leftCol {
+  position: absolute; left: calc(env(safe-area-inset-left, 0px) + 10px); top: calc(env(safe-area-inset-top, 0px) + 52px);
+  width: min(300px, 31vw); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none !important;
+}
+#leftCol > * { position: static !important; transform: none !important; left: auto !important; top: auto !important; bottom: auto !important; }
+#leftCol #events { gap: 4px; }
+#leftCol #fps { font-size: 11px; }
+#leftCol #hint, #leftCol #scanAlert {
+  pointer-events: auto; max-width: 100%; text-align: left; font-size: 12.5px; line-height: 1.3; padding: 6px 10px; border-radius: 10px;
+  animation: none; background: rgba(48, 32, 16, .82); border: 1px solid rgba(217,164,65,.55); color: var(--cream, #f1e4c6);
+  box-shadow: 0 3px 10px rgba(0,0,0,.3); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+#leftCol #scanAlert { border-color: rgba(110,170,230,.6); }
+#leftCol #toasts { width: 100%; flex-direction: column; gap: 5px; }
+#leftCol .toast { font-size: 12.5px; padding: 6px 10px; line-height: 1.3; border-radius: 8px; }
+#leftCol .toast.needle { font-size: 13px; }

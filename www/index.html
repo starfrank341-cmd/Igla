@@ -25,12 +25,15 @@
       <div class="pill clock" title="Время суток"><span id="clock">☀️ 08:00</span></div>
     </div>
     <div id="lvl" class="lvl-badge">Стог №1</div>
-    <div id="events"></div>
-    <div id="fps" class="hidden"></div>
-    <button id="hint" class="hidden"></button>
-    <button id="scanAlert" class="hidden"></button>
+    <!-- левая колонка: события, подсказка, уведомления — сбоку, чтобы не закрывать обзор -->
+    <div id="leftCol">
+      <div id="fps" class="hidden"></div>
+      <div id="events"></div>
+      <button id="hint" class="hidden"></button>
+      <button id="scanAlert" class="hidden"></button>
+      <div id="toasts"></div>
+    </div>
     <div id="detMeter" class="hidden"><div class="det-bar"><div id="detFill"></div></div><div id="detText"></div></div>
-    <div id="toasts"></div>
     <div id="floats"></div>
     <div id="joy"><div id="knob"></div></div>
     <div id="cross"></div>

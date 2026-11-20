@@ -55,7 +55,8 @@ const buildings = new Buildings(scene, stack);
 // под постройками нет травы, цветов и кустов (пересчёт — не чаще раза за кадр)
 let groundDirty = true;
 buildings.onChange = () => { groundDirty = true; };
-buildings.animalCount = b => animalsIn(b, up);   // сколько кур/коров (улучшения «Куры», «Коровы»)
+buildings.animalCount = b => animalsIn(b, up);
+buildings.onAnimalSound = (b, d) => { if (b.type === 'coop') sfx.cluck(d); else sfx.moo(d, 0.92 + ((b.x * 7 + b.z * 3) % 5) * 0.04); };   // сколько кур/коров (улучшения «Куры», «Коровы»)
 const player = new Player(scene);
 buildings.viewer = player.pos;   // животных анимируем только рядом с игроком
 const finds = new Finds(scene, stack);
@@ -299,10 +300,10 @@ const game = {
   // ---------- подсказки ----------
   currentHint() {
     if (this.build || stack.fire) return null;
-    if (state.hasLighter) return '🔥 Зажигалка готова! Нажми здесь, затем на стог';
-    if (stalledDock()) return '🚜 Сеноед нашёл иглу и заглох — подойди и нажми на него';
-    if (state.carried.length) return `🫕 Игл при себе: ${state.carried.length} — отнеси в котёл (метка на экране)`;
-    if (state.basket >= up('basket')) return '🧺 Корзина полна — неси в скупку или на конвейер (метка)';
+    if (state.hasLighter) return '🔥 Зажигалка готова — нажми, потом на стог';
+    if (stalledDock()) return '🚜 Сеноед нашёл иглу — нажми на него';
+    if (state.carried.length) return `🫕 Иглы (${state.carried.length}) — в котёл`;
+    if (state.basket >= up('basket')) return '🧺 Корзина полна — в скупку';
     return null;
   },
   hintAction() {
@@ -936,6 +937,7 @@ function tapLivestock(b) {
     quests.track(st, k);
     quests.checkAchievements();
     sfx.harvest(); vibrate(15);
+    if (b.type === 'coop') sfx.cluck(1); else sfx.moo(2);
     ui.float(`+${k} ${L.icon}`, sx, sy, '#fff2c0');
     ui.tip('sellGoods', `${L.icon} Яйца и молоко продаются в скупке — нажми на неё`);
     did = true;

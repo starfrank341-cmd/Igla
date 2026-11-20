@@ -68,6 +68,38 @@ function rustle(vol = 0.5, dur = 0.22) {
   src.stop(t + dur + 0.02);
 }
 
+// «голос» животного: осциллятор с плавной линией высоты (+вибрато) через форманты (полосовые фильтры) —
+// мягче и живее простых пищащих тонов
+function voice({ delay = 0, type = 'sawtooth', freqs, dur, vol, formants, lp = 2200, lpStart = 0, vib = 0, vibRate = 5.5 }) {
+  if (!state.settings.sound || vol <= 0.0005) return;
+  const c = ac(); if (!c) return;
+  const t0 = c.currentTime + delay;
+  const o = c.createOscillator(); o.type = type;
+  o.frequency.setValueAtTime(freqs[0], t0);
+  for (let i = 1; i < freqs.length; i++) o.frequency.linearRampToValueAtTime(freqs[i], t0 + dur * i / (freqs.length - 1));
+  if (vib) {
+    const lfo = c.createOscillator(), lg = c.createGain();
+    lfo.frequency.value = vibRate; lg.gain.value = vib;
+    lfo.connect(lg).connect(o.frequency); lfo.start(t0); lfo.stop(t0 + dur + 0.1);
+  }
+  const lpf = c.createBiquadFilter(); lpf.type = 'lowpass';
+  lpf.frequency.setValueAtTime(lpStart || lp, t0);
+  if (lpStart) lpf.frequency.linearRampToValueAtTime(lp, t0 + Math.min(0.25, dur * 0.3));   // «м-» — рот открывается
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + Math.min(0.12, dur * 0.25));
+  g.gain.setValueAtTime(vol, t0 + dur * 0.68);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(lpf);
+  for (const [f, q, k] of formants) {
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
+    const fg = c.createGain(); fg.gain.value = k;
+    lpf.connect(bp).connect(fg).connect(g);
+  }
+  g.connect(c.destination);
+  o.start(t0); o.stop(t0 + dur + 0.05);
+}
+
 let lastPick = 0;
 let rainNode = null;
 export const sfx = {
@@ -86,10 +118,23 @@ export const sfx = {
     tone(988, 0.06, 'square', v); tone(1319, 0.12, 'square', v, 0, 0.06);
   },
   // курица (громкость по расстоянию), кот, ворона, находка, золотой час
+  // курица: «ко-ко-ко» и иногда протяжное «кудах»; тише с расстоянием (дальше 14 м — не слышно)
   cluck(dist = 3) {
-    const v = 0.06 * Math.max(0, 1 - dist / 10);
-    if (v <= 0) return;
-    for (let i = 0; i < 3; i++) tone(700 + Math.random() * 150, 0.05, 'square', v, -200, i * 0.09);
+    const k = Math.max(0, 1 - dist / 14);
+    if (k <= 0) return;
+    const v = 0.11 * k * k, base = 480 + Math.random() * 90;
+    const F = [[950, 5, 1], [1900, 7, 0.45], [3000, 9, 0.12]];
+    const n = 2 + (Math.random() * 3 | 0);
+    for (let i = 0; i < n; i++) voice({ delay: i * (0.12 + Math.random() * 0.04), freqs: [base * 1.05, base * 1.25, base * 0.95], dur: 0.085, vol: v * 0.9, formants: F, lp: 3200 });
+    if (Math.random() < 0.35) voice({ delay: n * 0.14 + 0.05, freqs: [base * 1.1, base * 1.75, base * 1.5], dur: 0.38, vol: v, formants: F, lp: 3400, vib: 12, vibRate: 9 });
+  },
+  // корова: мягкое протяжное «му-у»; у каждой коровы чуть свой голос (pitch)
+  moo(dist = 3, pitch = 1) {
+    const k = Math.max(0, 1 - dist / 26);
+    if (k <= 0) return;
+    const p = pitch * (0.95 + Math.random() * 0.1), d = 1.0 + Math.random() * 0.5;
+    voice({ freqs: [100 * p, 132 * p, 126 * p, 96 * p], dur: d, vol: 0.13 * k * k, type: 'sawtooth',
+      formants: [[320, 3.5, 1.3], [720, 4.5, 0.7], [1450, 6, 0.18]], lp: 1500, lpStart: 260, vib: 2.5, vibRate: 5 });
   },
   meow() { tone(700, 0.35, 'sine', 0.08, 300); tone(1000, 0.25, 'sine', 0.05, -400, 0.2); },
   caw() { for (let i = 0; i < 2; i++) tone(420, 0.18, 'sawtooth', 0.06, -180, i * 0.25); },
