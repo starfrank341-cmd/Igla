@@ -79,13 +79,23 @@ export function henGeometry() {
 // туловище, шея (опускается), голова (кивает), передние и задние ноги (шагают), хвост (машет).
 // Пятна голштинской масти рисует шейдер по координатам модели (чёткие края, у каждой коровы свои):
 // вершины, окрашенные в «маркер» COW_SPOT, получают пятна; остальные — свой цвет.
-const COW_SPOT = 0xff00ff, COW_W = 0xf2eee6, COW_B = 0x1c1a19, PINK = 0xe8ada2, HOOF = 0x2f2620, HORN = 0xeee2c4;
-const NB = V(0.22, 0.62, 0);        // основание шеи (шарнир) в координатах туловища
-const NE = V(0.33, 0.22, 0);        // конец шеи — шарнир головы (в координатах шеи)
-const LEG_F = [V(0.25, 0.5, 0.095), V(0.25, 0.5, -0.095)];   // плечевые шарниры
-const LEG_R = [V(-0.3, 0.55, 0.1), V(-0.3, 0.55, -0.1)]; // тазобедренные
-const TAIL = V(-0.47, 0.7, 0);
+const COW_SPOT = 0xff00ff, COW_W = 0xf2eee6, COW_B = 0x1c1a19, PINK = 0xe9b3a8, HOOF = 0x1e1916;
+const NB = V(0.46, 0.76, 0);        // основание шеи (шарнир) в координатах туловища
+const NE = V(0.47, 0.2, 0);         // затылок — шарнир головы (в координатах шеи)
+const LEG_F = [V(0.4, 0.72, 0.105), V(0.4, 0.72, -0.105)];     // локти (передние ноги)
+const LEG_R = [V(-0.45, 0.78, 0.105), V(-0.45, 0.78, -0.105)]; // тазобедренные (задние)
+const TAIL = V(-0.67, 0.95, 0);
 const gauss = (u, c, w) => Math.exp(-((u - c) * (u - c)) / (w * w));
+// плавная кривая по точкам [[x, y], ...] (Catmull-Rom), x — по возрастанию
+function spline(pts, x) {
+  if (x <= pts[0][0]) return pts[0][1];
+  const n = pts.length;
+  if (x >= pts[n - 1][0]) return pts[n - 1][1];
+  let i = 0; while (x > pts[i + 1][0]) i++;
+  const p0 = pts[Math.max(0, i - 1)][1], p1 = pts[i][1], p2 = pts[i + 1][1], p3 = pts[Math.min(n - 1, i + 2)][1];
+  const t = (x - pts[i][0]) / (pts[i + 1][0] - pts[i][0]), t2 = t * t, t3 = t2 * t;
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+}
 
 // трубка: fn(u, v) → точка (u∈[0,1] вдоль, v∈[0,2π) вокруг); торцы закрыты; нормали — общие у соседних граней (без швов)
 function tube(fn, U, Vn, colorFn) {
@@ -136,71 +146,75 @@ function limb(knots, colorFn, U = 22, Vn = 14, kz = 1) {
   }, U, Vn, colorFn);
 }
 
+// туловище: «ящик» с округлыми углами (суперэллипс) — прямая линия спины, глубокая грудь, брюхо,
+// подтянутый пах перед вымем, выступающие маклоки и седалищные бугры, узкая холка
+const TOP = [[-0.72, 0.91], [-0.64, 0.95], [-0.45, 0.985], [-0.2, 0.965], [0.1, 0.975], [0.38, 1.0], [0.55, 0.95], [0.64, 0.82]];
+const BOT = [[-0.72, 0.78], [-0.62, 0.66], [-0.45, 0.6], [-0.25, 0.5], [-0.05, 0.45], [0.2, 0.47], [0.45, 0.5], [0.6, 0.58], [0.64, 0.68]];
+const WID = [[-0.72, 0.1], [-0.6, 0.17], [-0.45, 0.22], [-0.2, 0.25], [0.05, 0.26], [0.3, 0.23], [0.5, 0.19], [0.64, 0.1]];
+const RIDGE = [[-0.72, 0.2], [-0.45, 0.12], [-0.2, 0.3], [0.2, 0.45], [0.45, 0.62], [0.64, 0.5]];   // насколько верх уже боков
 export function cowBodyGeometry() {
+  const X0 = -0.74, X1 = 0.66;
   const body = tube((u, v) => {
-    const e = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.3);
-    const dy = Math.sin(v), dz = Math.cos(v);
-    const top = 0.2 + 0.03 * gauss(u, 0.84, 0.09) + 0.022 * gauss(u, 0.15, 0.07) - 0.014 * gauss(u, 0.5, 0.16);  // холка, маклоки, прогиб спины
-    const bot = 0.245 + 0.04 * Math.sin(Math.PI * u);                                                             // округлое брюхо
-    const wid = 0.2 + 0.02 * Math.sin(Math.PI * u) + 0.018 * gauss(u, 0.15, 0.08);
-    const ridge = 1 - 0.22 * Math.pow(Math.max(0, dy), 3);                                                        // хребет уже боков
-    const hip = 0.03 * gauss(u, 0.15, 0.06) * Math.max(0, dy) * dz * dz;                                          // выступающие маклоки
-    return V(-0.5 + 0.92 * u, 0.6 + ((dy > 0 ? top : bot) * dy + hip) * e, wid * dz * e * ridge);
-  }, 48, 30, () => COW_SPOT);
+    const x = X0 + (X1 - X0) * u;
+    const e = u < 0.5 ? Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.22) : Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.3);   // сзади — почти плоско
+    const c = Math.cos(v), sn = Math.sin(v), n = 2.6;
+    const sx = Math.sign(c) * Math.pow(Math.abs(c), 2 / n), sy = Math.sign(sn) * Math.pow(Math.abs(sn), 2 / n);
+    const top = spline(TOP, x), bot = spline(BOT, x), mid = (top + bot) / 2, half = (top - bot) / 2;
+    let z = spline(WID, x) * sx * e * (1 - spline(RIDGE, x) * Math.pow(Math.max(0, sy), 3));
+    let y = mid + half * sy * (0.25 + 0.75 * e);
+    // маклоки (крестец) и седалищные бугры — бугорки по углам зада
+    const hook = 0.035 * gauss(x, -0.45, 0.07) * Math.max(0, sy) * Math.abs(sx);
+    y += hook; z += Math.sign(z) * hook * 0.8;
+    z += Math.sign(z) * 0.02 * gauss(x, -0.66, 0.04) * Math.max(0, sy);
+    return V(x, y, z);
+  }, 36, 22, () => COW_SPOT);
   const parts = [{ geo: body, color: null }];
-  // вымя с сосками
-  parts.push({ geo: new THREE.SphereGeometry(0.1, 18, 12), color: PINK, m: M(-0.17, 0.34, 0, 0, 0, 0, 1.15, 0.72, 1) });
-  for (const [x, z] of [[-0.21, 0.045], [-0.21, -0.045], [-0.12, 0.045], [-0.12, -0.045]]) parts.push(capsule(V(x, 0.3, z), V(x, 0.24, z), 0.013, PINK, 6));
+  // большое вымя между задними ногами, четыре соска
+  parts.push({ geo: new THREE.SphereGeometry(0.13, 14, 10), color: PINK, m: M(-0.37, 0.555, 0, 0, 0, 0.15, 1.25, 0.85, 1.0) });
+  parts.push({ geo: new THREE.SphereGeometry(0.1, 12, 8), color: PINK, m: M(-0.49, 0.62, 0, 0, 0, 0.6, 1.1, 0.9, 0.85) });       // крепление вымени сзади
+  for (const [x, z] of [[-0.44, 0.055], [-0.44, -0.055], [-0.3, 0.055], [-0.3, -0.055]]) parts.push(capsule(V(x, 0.48, z), V(x, 0.41, z), 0.014, PINK, 5));
   return mergeKeep(parts);
 }
+// шея: высокая и плоская по бокам, у основания широкая; снизу — складка подгрудка
 export function cowNeckGeometry() {
-  const neck = limb([[-0.06, -0.05, 0.16], [0.13, 0.08, 0.14], [0.34, 0.22, 0.105]], () => COW_SPOT, 12, 22, 0.78);
-  const parts = [{ geo: neck, color: null }];
-  parts.push({ geo: new THREE.SphereGeometry(0.1, 16, 12), color: COW_SPOT, m: M(0.08, -0.07, 0, 0, 0, -0.5, 1.15, 0.8, 0.5) });   // подгрудок
-  // кожаный ошейник с медным колокольчиком
-  const d = V(0.2, 0.14, 0).normalize(), cpos = V(0.15, 0.085, 0);
-  const tor = new THREE.TorusGeometry(0.128, 0.017, 6, 26);
-  parts.push({ geo: tor, color: 0x6b3b1d, m: new THREE.Matrix4().compose(cpos, new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), d), V(1, 0.82, 1)) });
-  const down = V(d.y, -d.x, 0);
-  const bp = cpos.clone().addScaledVector(down, 0.15);
-  parts.push({ geo: new THREE.CylinderGeometry(0.018, 0.032, 0.055, 12), color: 0xd4a23c, m: M(bp.x, bp.y, 0, 0, 0, 0.35) });
-  parts.push({ geo: new THREE.SphereGeometry(0.012, 8, 6), color: 0x6a4a14, m: M(bp.x + 0.008, bp.y - 0.03, 0) });
-  return mergeKeep(parts);
+  // основание уходит глубоко в туловище и сужается — при наклоне шеи над холкой ничего не торчит
+  const neck = limb([[-0.22, -0.1, 0.05], [-0.06, -0.03, 0.17], [0.14, 0.06, 0.16], [0.36, 0.17, 0.113], [0.49, 0.21, 0.098]], () => COW_SPOT, 12, 14, 0.6);
+  return mergeKeep([{ geo: neck, color: null }]);
 }
-// голова: начало — шарнир на конце шеи; морда вперёд-вниз
+// голова: длинная морда вперёд-вниз, широкий лоб, большие уши в стороны, розовый нос; без рогов (как у голштинок)
 export function cowHeadGeometry() {
-  const parts = [
-    { geo: new THREE.SphereGeometry(0.1, 22, 16), color: COW_B, m: M(0.04, 0.01, 0, 0, 0, -0.2, 1.15, 1, 0.95) },          // лоб и затылок
-    { geo: new THREE.SphereGeometry(0.085, 22, 16), color: COW_B, m: M(0.14, -0.05, 0, 0, 0, -0.55, 1.35, 0.9, 0.82) },    // лицо
-    { geo: new THREE.SphereGeometry(0.074, 22, 16), color: PINK, m: M(0.23, -0.12, 0, 0, 0, -0.5, 0.85, 0.85, 1.12) },     // морда
-    { geo: new THREE.SphereGeometry(0.05, 16, 12), color: 0xf4efe6, m: M(0.12, 0.0, 0, 0, 0, -0.6, 0.55, 1.7, 0.62) },     // белая проточина
-    { geo: new THREE.SphereGeometry(0.013, 8, 6), color: 0x6a3030, m: M(0.282, -0.125, 0.032) },                          // ноздри
-    { geo: new THREE.SphereGeometry(0.013, 8, 6), color: 0x6a3030, m: M(0.282, -0.125, -0.032) },
-    { geo: new THREE.BoxGeometry(0.06, 0.004, 0.07), color: 0x7a4040, m: M(0.22, -0.172, 0, 0, 0, -0.5) },                // линия рта
-  ];
+  const head = limb([[-0.03, 0.02, 0.085], [0.05, -0.02, 0.112], [0.11, -0.085, 0.096], [0.155, -0.15, 0.082], [0.19, -0.2, 0.078], [0.21, -0.23, 0.05]],
+    u => u > 0.82 ? PINK : COW_SPOT, 16, 14, 0.95);
+  const parts = [{ geo: head, color: null }];
+  parts.push({ geo: new THREE.SphereGeometry(0.078, 12, 9), color: PINK, m: M(0.19, -0.215, 0, 0, 0, -0.75, 0.78, 0.84, 1.14) });      // нос
   for (const s of [1, -1]) {
-    parts.push({ geo: new THREE.SphereGeometry(0.024, 12, 10), color: 0x141210, m: M(0.075, 0.035, s * 0.083) });          // глаза
-    parts.push({ geo: new THREE.SphereGeometry(0.007, 6, 5), color: 0xffffff, m: M(0.088, 0.046, s * 0.1) });             // блик
-    parts.push({ geo: new THREE.SphereGeometry(0.065, 16, 12), color: COW_B, m: M(-0.01, 0.05, s * 0.135, s * 0.4, 0, 0.1, 0.26, 0.5, 1) });   // уши — раковиной вперёд
-    parts.push({ geo: new THREE.SphereGeometry(0.05, 14, 10), color: PINK, m: M(0.004, 0.05, s * 0.142, s * 0.4, 0, 0.1, 0.14, 0.4, 0.88) });
-    parts.push({ geo: new THREE.ConeGeometry(0.018, 0.07, 10), color: HORN, m: M(0.0, 0.105, s * 0.065, s * -0.85, 0, 0.2) });   // рожки
+    parts.push({ geo: new THREE.SphereGeometry(0.016, 8, 6), color: 0x5a2c2c, m: M(0.243, -0.196, s * 0.037, 0, 0, 0, 0.9, 1.3, 0.8) });  // ноздри
+    parts.push({ geo: new THREE.SphereGeometry(0.025, 8, 6), color: 0x120f0d, m: M(0.07, -0.02, s * 0.097) });                         // глаза
+    parts.push({ geo: new THREE.SphereGeometry(0.0065, 6, 5), color: 0xffffff, m: M(0.083, -0.009, s * 0.115) });                       // блик
+    parts.push({ geo: new THREE.SphereGeometry(0.03, 8, 5), color: COW_SPOT, m: M(0.066, -0.008, s * 0.091, 0, 0, 0, 1.3, 0.5, 0.9) });  // надбровье
+    // уши: широкие, торчат в стороны чуть вниз, раковиной вперёд
+    parts.push({ geo: new THREE.SphereGeometry(1, 12, 8), color: COW_B, m: M(-0.01, 0.01, s * 0.2, s * 0.3, 0, 0.2, 0.022, 0.048, 0.115) });
+    parts.push({ geo: new THREE.SphereGeometry(1, 10, 6), color: 0xcfa79c, m: M(0.003, 0.008, s * 0.205, s * 0.3, 0, 0.2, 0.01, 0.034, 0.09) });
   }
-  for (let i = 0; i < 4; i++) parts.push({ geo: new THREE.ConeGeometry(0.018, 0.05, 6), color: COW_B, m: M(0.02 + i * 0.012, 0.1, (i - 1.5) * 0.02, (i - 1.5) * 0.3, 0, -0.3) });   // чёлка
+  parts.push({ geo: new THREE.SphereGeometry(0.05, 8, 6), color: COW_SPOT, m: M(0.0, 0.065, 0, 0, 0, 0.3, 1.2, 0.5, 1.4) });   // затылочный гребень
   return mergeKeep(parts);
 }
-function legGeometry(knots, hoofTop, hoofBot) {
-  const leg = limb(knots, u => u < 0.2 ? COW_SPOT : COW_W, 26, 14);
+// ноги: длинные и сухие; копыта раздвоенные, сзади — рудиментарные пальцы
+function legGeometry(knots, hoofTop, hoofBot, hx) {
+  const leg = limb(knots, u => u < 0.36 ? COW_SPOT : COW_W, 20, 10);
   const parts = [{ geo: leg, color: null }];
-  const x = knots[knots.length - 1][0];
-  parts.push({ geo: new THREE.CylinderGeometry(0.04, 0.05, hoofTop - hoofBot, 14), color: HOOF, m: M(x, (hoofTop + hoofBot) / 2, 0) });
-  parts.push({ geo: new THREE.BoxGeometry(0.03, hoofTop - hoofBot - 0.004, 0.006), color: 0x120e0b, m: M(x + 0.032, (hoofTop + hoofBot) / 2, 0) });   // раздвоенное копыто
+  const h = hoofTop - hoofBot, my = (hoofTop + hoofBot) / 2;
+  for (const s of [1, -1]) parts.push({ geo: new THREE.CylinderGeometry(0.026, 0.034, h, 8), color: HOOF, m: M(hx + 0.008, my, s * 0.021, 0, 0, -0.18, 1.2, 1, 0.82) });
   return mergeKeep(parts);
 }
-export const cowFrontLegGeometry = () => legGeometry([[0, 0.14, 0.02], [0, 0.08, 0.066], [0.01, -0.1, 0.068], [0.02, -0.24, 0.05], [0.017, -0.28, 0.052], [0.01, -0.4, 0.036], [0.012, -0.43, 0.04], [0.02, -0.455, 0.037]], -0.45, -0.5);
-export const cowRearLegGeometry = () => legGeometry([[0, 0.14, 0.02], [0, 0.07, 0.09], [-0.01, -0.1, 0.095], [-0.05, -0.2, 0.066], [-0.075, -0.27, 0.055], [-0.06, -0.32, 0.043], [-0.04, -0.45, 0.036], [-0.035, -0.48, 0.04], [-0.02, -0.505, 0.037]], -0.5, -0.55);
+export const cowFrontLegGeometry = () => legGeometry([[0, 0.12, 0.02], [0, 0.05, 0.072], [0.005, -0.14, 0.07], [0.012, -0.38, 0.044], [0.014, -0.42, 0.048], [0.01, -0.6, 0.032], [0.014, -0.635, 0.037], [0.036, -0.67, 0.03]], -0.665, -0.72, 0.043);
+export const cowRearLegGeometry = () => legGeometry([[0, 0.1, 0.02], [0, 0.03, 0.095], [0.0, -0.14, 0.078], [-0.05, -0.27, 0.054], [-0.1, -0.36, 0.05], [-0.085, -0.42, 0.04], [-0.062, -0.64, 0.032], [-0.058, -0.68, 0.037], [-0.035, -0.715, 0.03]], -0.71, -0.78, -0.027);
+// хвост: от крестца вниз до скакательного сустава, кисточка
 export function cowTailGeometry() {
-  const t = limb([[0, 0, 0.03], [-0.035, -0.045, 0.022], [-0.05, -0.15, 0.016], [-0.05, -0.3, 0.014], [-0.05, -0.38, 0.013]], () => COW_W, 16, 8);
-  return mergeKeep([{ geo: t, color: null }, { geo: new THREE.SphereGeometry(0.04, 12, 10), color: COW_B, m: M(-0.05, -0.43, 0, 0, 0, 0, 0.9, 1.9, 0.9) }]);
+  const t = limb([[0, 0, 0.038], [-0.04, -0.02, 0.03], [-0.065, -0.12, 0.02], [-0.07, -0.32, 0.014], [-0.07, -0.48, 0.012]], () => COW_SPOT, 14, 6);
+  // кисточка — веретено из волос, а не конус
+  const tuft = limb([[-0.07, -0.46, 0.012], [-0.07, -0.5, 0.032], [-0.07, -0.57, 0.026], [-0.07, -0.62, 0.006]], () => COW_B, 8, 8);
+  return mergeKeep([{ geo: t, color: null }, { geo: tuft, color: null }]);
 }
 // как merge(), но color: null — оставить цвета вершин заготовки; нормали не пересчитываются
 function mergeKeep(parts) {
@@ -249,14 +263,14 @@ float cowN(vec3 x) {
       float cowFam = step(0.8, cowC.r) * step(0.7, cowC.b);
       float cowSpot = cowFam * clamp(1.0 - cowC.g / 0.855, 0.0, 1.0);
       cowC = mix(cowC, vec3(0.888, 0.855, 0.79), cowFam);
-      vec3 cq = vCowP * 3.3 + vec3(vCowSeed, vCowSeed * 0.37, vCowSeed * 1.71);
+      vec3 cq = vCowP * 2.6 + vec3(vCowSeed, vCowSeed * 0.37, vCowSeed * 1.71);
       float cn = cowN(cq) * 0.62 + cowN(cq * 2.3 + 11.0) * 0.27 + cowN(cq * 5.2 + 3.0) * 0.11;
       float cw = fwidth(cn) * 1.3 + 0.004;
       float cblk = smoothstep(0.55 - cw, 0.55 + cw, cn);
       vec3 cowHide = mix(vec3(0.86, 0.83, 0.77), vec3(0.016, 0.014, 0.013), cblk);
       diffuseColor.rgb *= mix(cowC, cowHide, cowSpot);`);
   };
-  m.customProgramCacheKey = () => 'cowSpots1';
+  m.customProgramCacheKey = () => 'cowSpots2';
   return (_cowMat = m);
 }
 
@@ -576,7 +590,7 @@ function animateHens(b, n, dt, time, hungry) {
   b.hens.instanceMatrix.needsUpdate = true;
 }
 
-const COW_S = 0.8;   // корова чуть меньше натуральной — чтобы в загоне было просторно
+const COW_S = 0.66;  // модель в натуральных пропорциях; уменьшена, чтобы в загоне было просторно
 const _mb = new THREE.Matrix4(), _mn = new THREE.Matrix4(), _ml = new THREE.Matrix4(), _one = new THREE.Vector3(1, 1, 1);
 function animateCows(b, n, dt, time, hungry) {
   const ai = b.cowAI, cnt = Math.min(n, 5), C = b.cow;
@@ -584,16 +598,16 @@ function animateCows(b, n, dt, time, hungry) {
   // коровы расходятся, если подошли вплотную
   for (let i = 0; i < cnt; i++) for (let j = i + 1; j < cnt; j++) {
     const a = ai[i], o = ai[j], dx = o.x - a.x, dz = o.z - a.z, d = Math.hypot(dx, dz) || 0.01;
-    if (d < 0.62) { const push = (0.62 - d) * 0.5 * Math.min(1, dt * 4) / d; a.x -= dx * push; a.z -= dz * push; o.x += dx * push; o.z += dz * push; }
+    if (d < 0.7) { const push = (0.7 - d) * 0.5 * Math.min(1, dt * 4) / d; a.x -= dx * push; a.z -= dz * push; o.x += dx * push; o.z += dz * push; }
   }
-  for (const c of ai) { c.x = Math.min(1.0, Math.max(-0.45, c.x)); c.z = Math.min(0.95, Math.max(-0.95, c.z)); }
+  for (const c of ai) { c.x = Math.min(0.72, Math.max(-0.4, c.x)); c.z = Math.min(0.78, Math.max(-0.78, c.z)); }   // голова не выходит за ограду
   for (let i = 0; i < cnt; i++) {
     const c = ai[i];
     c.wait -= dt;
     if (c.wait <= 0 && !c.moving) {
       c.eat = !hungry && Math.random() < 0.4;
       if (c.eat) { c.tx = -0.42; c.tz = rnd(-0.8, 0.8); }   // к яслям
-      else { c.tx = rnd(0.0, 0.95); c.tz = rnd(-0.9, 0.9); }
+      else { c.tx = rnd(0.0, 0.7); c.tz = rnd(-0.75, 0.75); }
       for (let j = 0; j < cnt; j++) if (j !== i && Math.hypot(ai[j].x - c.tx, ai[j].z - c.tz) < 0.55) { c.tz = -c.tz; break; }
       c.moving = true;
     }
@@ -611,8 +625,9 @@ function animateCows(b, n, dt, time, hungry) {
     if (walk) c.phase += dt * 6.5;
     // шея и голова: идёт — голова поднята; стоит — щиплет траву или ест из яслей, иногда поднимает голову и жуёт
     const graze = !walk && Math.sin(time * 0.33 + i * 1.7) > -0.35;
-    const wantNeck = walk ? 0.05 + Math.sin(c.phase * 2) * 0.03 : graze ? (c.eat ? -0.55 : -0.95) : 0.12;
-    const wantHead = walk ? 0 : graze ? (c.eat ? -0.25 : -0.55) : 0.1 + Math.sin(time * 4 + i) * 0.03;
+    // щиплет траву: шея круто вниз, морда остаётся под тем же углом к земле (голова «доворачивается» вверх)
+    const wantNeck = walk ? -0.05 + Math.sin(c.phase * 2) * 0.03 : graze ? (c.eat ? -0.25 : -1.1) : 0.08;
+    const wantHead = walk ? 0 : graze ? (c.eat ? 0.1 : 0.95) : Math.sin(time * 4 + i) * 0.03;
     c.neck += (wantNeck - c.neck) * Math.min(1, dt * 1.8);
     c.head += (wantHead - c.head) * Math.min(1, dt * 2.2);
     // хвост: лениво качается, иногда резко отмахивается от мух

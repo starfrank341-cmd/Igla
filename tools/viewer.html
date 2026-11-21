@@ -68,7 +68,7 @@ if (M === 'merchant') {
       for (const ch of b.group.children) ch.visible = Object.values(b.cow).includes(ch);
       const c = b.cowAI[0]; if (c) { c.x = 0; c.z = 0; c.yaw = 0; c.wait = 99;
         if (pose === 'walk') { c.moving = true; c.tx = 5; c.tz = 0; } else { c.moving = false; }
-        if (pose === 'graze') { c.neck = -0.95; c.head = -0.55; } else if (pose === 'stand') { c.neck = 0.12; c.head = 0.1; } } } };
+        if (pose === 'graze') { c.neck = -1.1; c.head = 0.95; } else if (pose === 'stand') { c.neck = 0.08; c.head = 0; } } } };
 }
 
 const yaw = +(q.get('yaw') ?? 0.7), pitch = +(q.get('pitch') ?? 0.35), dist = +(q.get('dist') ?? 6);

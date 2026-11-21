@@ -68,36 +68,65 @@ function rustle(vol = 0.5, dur = 0.22) {
   src.stop(t + dur + 0.02);
 }
 
-// «голос» животного: осциллятор с плавной линией высоты (+вибрато) через форманты (полосовые фильтры) —
-// мягче и живее простых пищащих тонов
-function voice({ delay = 0, type = 'sawtooth', freqs, dur, vol, formants, lp = 2200, lpStart = 0, vib = 0, vibRate = 5.5 }) {
+// ---------- голоса животных ----------
+// Общий «воздух»: короткое эхо открытого двора (свёртка с затухающим шумом) — делает синтез мягче и живее.
+let airNode = null;
+function air(c) {
+  if (airNode) return airNode;
+  const len = Math.floor(c.sampleRate * 0.7), buf = c.createBuffer(2, len, c.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) { const t = i / c.sampleRate; d[i] = (Math.random() * 2 - 1) * Math.exp(-t * 7) * (t < 0.012 ? 0 : 1); }
+  }
+  const conv = c.createConvolver(); conv.buffer = buf;
+  const wet = c.createGain(); wet.gain.value = 0.22;
+  conv.connect(wet).connect(c.destination);
+  return (airNode = conv);
+}
+// голос: источник (пила + немного треугольника на октаву выше) с линией высоты и вибрато → форманты гласной
+// (их частоты могут плавно меняться: «м-у-у» → «о») → огибающая; плюс тихий выдох (шум) и эхо
+function voice({ delay = 0, freqs, dur, vol, formants, lp = 3000, lpStart = 0, vib = 0, vibRate = 5, breath = 0, attack = 0.1, release = 0.3 }) {
   if (!state.settings.sound || vol <= 0.0005) return;
   const c = ac(); if (!c) return;
-  const t0 = c.currentTime + delay;
-  const o = c.createOscillator(); o.type = type;
-  o.frequency.setValueAtTime(freqs[0], t0);
-  for (let i = 1; i < freqs.length; i++) o.frequency.linearRampToValueAtTime(freqs[i], t0 + dur * i / (freqs.length - 1));
-  if (vib) {
-    const lfo = c.createOscillator(), lg = c.createGain();
-    lfo.frequency.value = vibRate; lg.gain.value = vib;
-    lfo.connect(lg).connect(o.frequency); lfo.start(t0); lfo.stop(t0 + dur + 0.1);
+  const t0 = c.currentTime + delay, tEnd = t0 + dur;
+  const src = c.createGain();
+  for (const [type, mul, g] of [['sawtooth', 1, 0.8], ['triangle', 2, 0.35]]) {
+    const o = c.createOscillator(); o.type = type;
+    o.frequency.setValueAtTime(freqs[0] * mul, t0);
+    for (let i = 1; i < freqs.length; i++) o.frequency.linearRampToValueAtTime(freqs[i] * mul, t0 + dur * i / (freqs.length - 1));
+    if (vib) {
+      const lfo = c.createOscillator(), lg = c.createGain();
+      lfo.frequency.value = vibRate; lg.gain.value = vib * mul;
+      lfo.connect(lg).connect(o.frequency); lfo.start(t0); lfo.stop(tEnd + 0.1);
+    }
+    const og = c.createGain(); og.gain.value = g;
+    o.connect(og).connect(src); o.start(t0); o.stop(tEnd + 0.05);
   }
-  const lpf = c.createBiquadFilter(); lpf.type = 'lowpass';
+  const lpf = c.createBiquadFilter(); lpf.type = 'lowpass'; lpf.Q.value = 0.5;
   lpf.frequency.setValueAtTime(lpStart || lp, t0);
-  if (lpStart) lpf.frequency.linearRampToValueAtTime(lp, t0 + Math.min(0.25, dur * 0.3));   // «м-» — рот открывается
-  const g = c.createGain();
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(vol, t0 + Math.min(0.12, dur * 0.25));
-  g.gain.setValueAtTime(vol, t0 + dur * 0.68);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  o.connect(lpf);
-  for (const [f, q, k] of formants) {
-    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
+  if (lpStart) lpf.frequency.exponentialRampToValueAtTime(lp, t0 + Math.min(0.3, dur * 0.3));   // «м-» — рот открывается
+  src.connect(lpf);
+  const env = c.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.exponentialRampToValueAtTime(vol, t0 + Math.min(attack, dur * 0.4));
+  env.gain.setValueAtTime(vol, Math.max(t0 + Math.min(attack, dur * 0.4), tEnd - release));
+  env.gain.exponentialRampToValueAtTime(0.0001, tEnd);
+  for (const f of formants) {
+    const [f0, q, k, f1] = f;
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = q;
+    bp.frequency.setValueAtTime(f0, t0);
+    if (f1) bp.frequency.linearRampToValueAtTime(f1, tEnd);
     const fg = c.createGain(); fg.gain.value = k;
-    lpf.connect(bp).connect(fg).connect(g);
+    lpf.connect(bp).connect(fg).connect(env);
   }
-  g.connect(c.destination);
-  o.start(t0); o.stop(t0 + dur + 0.05);
+  if (breath) {   // выдох: шум через полосу гласной
+    const n = c.createBufferSource(); n.buffer = noise(c); n.loop = true;
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = formants[0][0] * 1.4; bp.Q.value = 1.2;
+    const ng = c.createGain(); ng.gain.value = breath;
+    n.connect(bp).connect(ng).connect(env); n.start(t0); n.stop(tEnd + 0.05);
+  }
+  env.connect(c.destination);
+  env.connect(air(c));
 }
 
 let lastPick = 0;
@@ -118,23 +147,32 @@ export const sfx = {
     tone(988, 0.06, 'square', v); tone(1319, 0.12, 'square', v, 0, 0.06);
   },
   // курица (громкость по расстоянию), кот, ворона, находка, золотой час
-  // курица: «ко-ко-ко» и иногда протяжное «кудах»; тише с расстоянием (дальше 14 м — не слышно)
+  // курица: серия коротких «ко» с падающей высотой и иногда протяжное «ку-да-ах» (тише с расстоянием, дальше 14 м не слышно)
   cluck(dist = 3) {
     const k = Math.max(0, 1 - dist / 14);
     if (k <= 0) return;
-    const v = 0.11 * k * k, base = 480 + Math.random() * 90;
-    const F = [[950, 5, 1], [1900, 7, 0.45], [3000, 9, 0.12]];
+    const v = 0.16 * k * k, p = 0.9 + Math.random() * 0.2;
+    const F = [[1150, 4, 1], [2500, 6, 0.4]];
     const n = 2 + (Math.random() * 3 | 0);
-    for (let i = 0; i < n; i++) voice({ delay: i * (0.12 + Math.random() * 0.04), freqs: [base * 1.05, base * 1.25, base * 0.95], dur: 0.085, vol: v * 0.9, formants: F, lp: 3200 });
-    if (Math.random() < 0.35) voice({ delay: n * 0.14 + 0.05, freqs: [base * 1.1, base * 1.75, base * 1.5], dur: 0.38, vol: v, formants: F, lp: 3400, vib: 12, vibRate: 9 });
+    let t = 0;
+    for (let i = 0; i < n; i++) {
+      voice({ delay: t, freqs: [560 * p, 470 * p], dur: 0.07, vol: v * (0.8 + Math.random() * 0.3), formants: F, lp: 3600, attack: 0.008, release: 0.04, breath: 0.25 });
+      t += 0.13 + Math.random() * 0.07;
+    }
+    if (Math.random() < 0.4) {
+      voice({ delay: t + 0.04, freqs: [520 * p, 500 * p], dur: 0.08, vol: v, formants: F, lp: 3600, attack: 0.008, release: 0.05, breath: 0.25 });                 // «ку-»
+      voice({ delay: t + 0.16, freqs: [640 * p, 900 * p, 860 * p, 620 * p], dur: 0.34, vol: v * 1.1, formants: [[1300, 4, 1, 1000], [2700, 6, 0.4]], lp: 3800, attack: 0.02, release: 0.12, vib: 10, vibRate: 22, breath: 0.2 });   // «-да-ах»
+    }
   },
-  // корова: мягкое протяжное «му-у»; у каждой коровы чуть свой голос (pitch)
+  // корова: «м-у-у-о» — певучее, с подъёмом и спадом высоты, гласная переходит из «у» в «о», выдох и эхо;
+  // у каждой коровы свой тембр (pitch)
   moo(dist = 3, pitch = 1) {
     const k = Math.max(0, 1 - dist / 26);
     if (k <= 0) return;
-    const p = pitch * (0.95 + Math.random() * 0.1), d = 1.0 + Math.random() * 0.5;
-    voice({ freqs: [100 * p, 132 * p, 126 * p, 96 * p], dur: d, vol: 0.13 * k * k, type: 'sawtooth',
-      formants: [[320, 3.5, 1.3], [720, 4.5, 0.7], [1450, 6, 0.18]], lp: 1500, lpStart: 260, vib: 2.5, vibRate: 5 });
+    const p = pitch * (0.94 + Math.random() * 0.12), d = 1.3 + Math.random() * 0.6;
+    voice({ freqs: [150 * p, 190 * p, 205 * p, 185 * p, 140 * p], dur: d, vol: 0.26 * k * k,
+      formants: [[380, 5, 1.0, 560], [820, 6, 0.6, 1000], [2400, 8, 0.12]],
+      lp: 2600, lpStart: 420, vib: 3, vibRate: 4.5, breath: 0.12, attack: 0.25, release: 0.5 });
   },
   meow() { tone(700, 0.35, 'sine', 0.08, 300); tone(1000, 0.25, 'sine', 0.05, -400, 0.2); },
   caw() { for (let i = 0; i < 2; i++) tone(420, 0.18, 'sawtooth', 0.06, -180, i * 0.25); },
