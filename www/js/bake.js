@@ -84,7 +84,11 @@ export function refsOf(obj, skip) {
   const out = [];
   for (const v of Object.values(obj)) {
     if (v && v.isObject3D && v !== skip) out.push(v);
-    else if (Array.isArray(v)) for (const x of v) if (x && x.isObject3D) out.push(x);
+    else if (Array.isArray(v)) { for (const x of v) if (x && x.isObject3D) out.push(x); }
+    else if (v && typeof v === 'object' && !v.isMaterial && !v.isTexture && Object.getPrototypeOf(v) === Object.prototype) {
+      // объект с массивами (например, запасы сырья по видам: { wheat: [...], egg: [...] })
+      for (const arr of Object.values(v)) if (Array.isArray(arr)) for (const x of arr) if (x && x.isObject3D) out.push(x);
+    }
   }
   return out;
 }

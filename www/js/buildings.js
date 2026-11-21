@@ -2,6 +2,8 @@
 import { Farm, frameGeometry as bedFrameGeometry, soilGeometry as bedSoilGeometry } from './farm.js';
 import { Blueprint } from './blueprint.js';
 import { makeCoop, makeBarn, animateLivestock, tickProduction, LIVESTOCK } from './livestock.js';
+import { RECIPES, makeMill, makeBakery, makeDairy, tickProcessing, animateProcessing, acceptInput, brickTexture, plasterTexture,
+  crateGeometry, fillGeometry, sackGeometry, canGeometry, GOOD_SHAPE, FILL_COLOR, SACK_COLOR } from './processing.js';
 import { bakeStatic, refsOf } from './bake.js';
 import * as THREE from '../vendor/three.module.min.js';
 import { BUILDINGS, DIRS, STACK, BUNDLE, MACHINE_NAME } from './config.js';
@@ -13,6 +15,11 @@ const SELLER_W = 1.86, SELLER_H = 1.35;
 
 const MAX_CONV = 1500;
 const MAX_ITEMS = 1200;
+const MAX_GOODS = 400;
+const _gc = new THREE.Color();
+// постройки, отдающие продукцию на ленту, которая начинается у их стены
+const PRODUCERS = new Set(['coop', 'barn', 'mill', 'bakery', 'dairy']);
+const PRODUCT_BUNDLE = { egg: 6, milk: 2 };
 const BELT_Y = 0.42;
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -267,6 +274,15 @@ export class Buildings {
     this.items.frustumCulled = false;
     this.items.castShadow = true;
     scene.add(this.items);
+    // товары на лентах: ящики (+ «горка» содержимого с цветом по виду), мешки, бидоны
+    const gm = (geo, mat, color) => {
+      const m = new THREE.InstancedMesh(geo, mat, MAX_GOODS);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; m.frustumCulled = false;
+      if (color) m.setColorAt(0, new THREE.Color(1, 1, 1));
+      scene.add(m); return m;
+    };
+    const gvc = new THREE.MeshLambertMaterial({ vertexColors: true });
+    this.goodsMesh = { crate: gm(crateGeometry(), gvc), fill: gm(fillGeometry(), gvc, true), sack: gm(sackGeometry(0xffffff), gvc, true), can: gm(canGeometry(), gvc) };
 
     // «чертёж» для строительства: голограмма модели + сетка клеток (blueprint.js)
     this.bp = new Blueprint(scene, type => this.ghostSource(type));
@@ -308,22 +324,25 @@ export class Buildings {
     const cx = x + (s - 1) / 2, cz = z + (s - 1) / 2;
     b.cx = cx; b.cz = cz;
     for (const [tx, tz] of this.footprint(type, x, z)) this.grid.set(key(tx, tz), b);
-    b.box = new THREE.Box3(new THREE.Vector3(x - 0.5, 0, z - 0.5), new THREE.Vector3(x + s - 0.5, type === 'conveyor' ? 0.6 : type === 'bed' ? 0.45 : 2.2, z + s - 0.5));
+    const boxH = { conveyor: 0.6, bed: 0.45, mill: 3.3, bakery: 2.0, dairy: 1.9 }[type] || 2.2;
+    b.box = new THREE.Box3(new THREE.Vector3(x - 0.5, 0, z - 0.5), new THREE.Vector3(x + s - 0.5, boxH, z + s - 0.5));
     if (type === 'conveyor') {
       b.items = [];
       b.pending = extra.p || 0;
+      b.pendingGoods = (extra.g || []).map(([k, n]) => ({ k, n }));
       this.conveyors.push(b);
       this.rebuildConveyors();
     } else if (type === 'bed') {
       this.farm.add(b, extra.k);
     } else {
       if (LIVESTOCK[type]) { b.feed = extra.f || 0; b.prod = extra.q || 0; b.ts = extra.ts || Date.now(); b.acc = extra.a || 0; }
+      if (RECIPES[type]) { b.inp = { ...(extra.i || {}) }; b.out = extra.q || 0; b.ts = extra.ts || Date.now(); b.acc = extra.a || 0; }
       b.group = this['make_' + type](b);
       bakeStatic(b.group, refsOf(b, b.group)); // неподвижные детали — одним вызовом отрисовки на материал
       b.group.position.set(cx, 0, cz);
       b.group.rotation.y = -dir * Math.PI / 2;
       // мягкое пятно тени под постройкой
-      const blobSize = { seller: 2.9, harvester: 1.7, cauldron: 2.0, scanner: 1.3, coop: 2.6, barn: 3.9 }[type] || 1.4;
+      const blobSize = { seller: 2.9, harvester: 1.7, cauldron: 2.0, scanner: 1.3, coop: 2.6, barn: 3.9, mill: 2.4, bakery: 2.7, dairy: 2.7 }[type] || 1.4;
       b.group.add(makeBlob(blobSize));
       this.scene.add(b.group);
       if (type === 'harvester') {
@@ -367,7 +386,8 @@ export class Buildings {
 
   // форма каждой ленты по соседям (прямая/поворот, стенки, проёмы) + окна в скупках
   rebuildConveyors() {
-    classify(this.conveyors, (x, z) => this.at(x, z), (n, c) => !!n && n.type === 'harvester' && this.connected(n) === c);
+    classify(this.conveyors, (x, z) => this.at(x, z), (n, c) => !!n && ((n.type === 'harvester' && this.connected(n) === c) ||
+      (PRODUCERS.has(n.type) && this.at(c.x - DIRS[c.dir][0], c.z - DIRS[c.dir][1]) === n)));
     this.conv.rebuild(this.conveyors);
     this.updateSellerPorts();
   }
@@ -401,9 +421,10 @@ export class Buildings {
     if (!def || !this['make_' + type]) return null;
     const b = { type, x: 0, z: 0, dir: 0, size: def.size, items: null, pending: 0, store: 0, feed: 0, prod: 0, ts: Date.now(), acc: 0, cx: 0, cz: 0 };
     const g = this['make_' + type](b);
-    for (const k of ['hay', 'hay2', 'eggs', 'cans', 'hens', 'warn', 'liquid', 'meltGlow', 'bubbles', 'drone', 'flames', 'glow', 'label', 'sign', 'lamps', 'smoke']) {
+    for (const k of ['hay', 'hay2', 'eggs', 'cans', 'hens', 'warn', 'liquid', 'meltGlow', 'bubbles', 'drone', 'flames', 'glow', 'label', 'sign', 'lamps', 'smoke', 'stockOut', 'stockIn', 'puffs']) {
       const v = b[k]; if (!v) continue;
-      (Array.isArray(v) ? v : [v]).forEach(o => { if (o && o.isObject3D) o.visible = false; });
+      const list = Array.isArray(v) ? v : v.isObject3D ? [v] : Object.values(v).flat();
+      list.forEach(o => { if (o && o.isObject3D) o.visible = false; });
     }
     if (b.cow) for (const m of Object.values(b.cow)) m.visible = false;
     g.traverse(o => { if (o.isSprite || o.isPoints) o.visible = false; });
@@ -627,6 +648,41 @@ export class Buildings {
     }
     return this._lsMats;
   }
+  // материалы для мельницы, пекарни и сыроварни
+  procMats() {
+    if (!this._procMats) {
+      const ls = this.lsMats();
+      const brick = brickTexture(); brick.repeat.set(2, 1.6);
+      const plaster = plasterTexture(); plaster.repeat.set(2, 2);
+      const slateTex = shingleTexture(); slateTex.repeat.set(1, 1);
+      const eggGeo = new THREE.SphereGeometry(0.032, 10, 8); eggGeo.scale(0.8, 1, 0.8);
+      this._procMats = {
+        vcol: ls.vcol, roof: ls.roof, egg: ls.egg, eggGeo,
+        millWall: new THREE.MeshLambertMaterial({ map: plankTexture(40, 18, 80) }),
+        brick: new THREE.MeshLambertMaterial({ map: brick }),
+        plaster: new THREE.MeshLambertMaterial({ map: plaster }),
+        slate: new THREE.MeshLambertMaterial({ map: slateTex, color: 0x8ea2b4, side: THREE.DoubleSide }),   // сланец — серо-голубой
+        smokeMap: this.smokeMap || (this.smokeMap = smokeTexture()),
+      };
+    }
+    return this._procMats;
+  }
+  make_mill(b) { return makeMill(b, this.procMats()); }
+  make_bakery(b) { return makeBakery(b, this.procMats()); }
+  make_dairy(b) { return makeDairy(b, this.procMats()); }
+
+  // лента, которая начинается у стены постройки (туда уезжает продукция)
+  outConveyor(b) {
+    for (const [tx, tz] of this.footprint(b.type, b.x, b.z)) for (const [dx, dz] of DIRS) {
+      const c = this.at(tx + dx, tz + dz);
+      if (!c || c.type !== 'conveyor') continue;
+      if (this.at(c.x - DIRS[c.dir][0], c.z - DIRS[c.dir][1]) === b) return c;
+    }
+    return null;
+  }
+  // товар с ленты в постройку переработки; возвращает, сколько принято
+  feedProcessing(b, k, n) { return acceptInput(b, k, n); }
+
   make_coop(b) { return makeCoop(b, this.lsMats()); }
   make_barn(b) { return makeBarn(b, this.lsMats()); }
 
@@ -1046,11 +1102,15 @@ export class Buildings {
     this.farm.update(dt);
     // конвейеры
     let n = 0;
+    const ng = { crate: 0, fill: 0, sack: 0, can: 0 };
     for (const c of this.conveyors) {
       if (c.pending > 0 && this.entryFree(c)) {
         const h = Math.min(BUNDLE, c.pending);
         c.pending -= h;
         c.items.push({ p: 0, hay: h, p0: 0, ox: 0, oz: 0 });
+      } else if (c.pendingGoods.length && this.entryFree(c)) {
+        const gq = c.pendingGoods.shift();
+        c.items.push({ p: 0, hay: 0, k: gq.k, n: gq.n, p0: 0, ox: 0, oz: 0 });
       }
       const step = this.speed * dt / pathLength(c);
       const endP = c.toSeller ? 1.14 : 1; // в скупку тюк заезжает в окно
@@ -1072,11 +1132,20 @@ export class Buildings {
               next.items.push(it);
               continue;
             } else if (next && LIVESTOCK[next.type]) {
-              if (this.feedAnimals(next, it.hay)) { c.items.shift(); i--; continue; }
+              if (!it.k && this.feedAnimals(next, it.hay)) { c.items.shift(); i--; continue; }
+              if (it.k) this.onJam && this.onJam(next, it.k);
+            } else if (next && RECIPES[next.type]) {
+              if (it.k) {
+                const m = this.feedProcessing(next, it.k, it.n);
+                if (m >= it.n) { c.items.shift(); i--; continue; }
+                it.n -= m;
+                if (!m && !RECIPES[next.type].inputs[it.k]) this.onJam && this.onJam(next, it.k);
+              } else this.onJam && this.onJam(next, 'hay');
             } else if (next && next.type === 'seller') {
               c.items.shift(); i--;
               next.pulse = 1;
-              this.onSell && this.onSell(it.hay, next);
+              if (it.k) this.onSellGoods && this.onSellGoods(it.k, it.n, next);
+              else this.onSell && this.onSell(it.hay, next);
               continue;
             }
             it.p = Math.min(it.p, 1);
@@ -1086,11 +1155,21 @@ export class Buildings {
         }
       }
       for (const it of c.items) {
-        if (n >= MAX_ITEMS) break;
         const yaw = itemPose(c, it.p, _p);
         const k = Math.max(0, 1 - (it.p - (it.p0 || 0)) / 0.35);
         if (k > 0) { _p.x += (it.ox || 0) * k; _p.z += (it.oz || 0) * k; }
         _q.setFromAxisAngle(_up, -yaw);
+        if (it.k) {   // товар: ящик / мешок / бидон
+          const shape = GOOD_SHAPE[it.k] || 'crate', G = this.goodsMesh;
+          _s.setScalar(1); _m.compose(_p, _q, _s);
+          if (shape === 'crate' && ng.crate < MAX_GOODS) {
+            G.crate.setMatrixAt(ng.crate++, _m); G.fill.setMatrixAt(ng.fill, _m); G.fill.setColorAt(ng.fill++, _gc.set(FILL_COLOR[it.k] || 0xffffff));
+          } else if (shape === 'sack' && ng.sack < MAX_GOODS) {
+            G.sack.setMatrixAt(ng.sack, _m); G.sack.setColorAt(ng.sack++, _gc.set(SACK_COLOR[it.k] || 0xffffff));
+          } else if (shape === 'can' && ng.can < MAX_GOODS) G.can.setMatrixAt(ng.can++, _m);
+          continue;
+        }
+        if (n >= MAX_ITEMS) continue;
         _s.setScalar(0.6 + 0.4 * it.hay / BUNDLE);
         _m.compose(_p, _q, _s);
         this.items.setMatrixAt(n++, _m);
@@ -1098,6 +1177,23 @@ export class Buildings {
     }
     this.items.count = n;
     this.items.instanceMatrix.needsUpdate = true;
+    for (const [key, m] of Object.entries(this.goodsMesh)) {
+      m.count = ng[key]; m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+
+    // продукция курятника, коровника и цехов — на ленту, которая начинается у их стены
+    for (const b of this.list) {
+      if (!PRODUCERS.has(b.type)) continue;
+      const stock = LIVESTOCK[b.type] ? b.prod : b.out;
+      if (stock <= 0) continue;
+      const oc = this.outConveyor(b);
+      if (!oc || !this.entryFree(oc)) continue;
+      const kind = LIVESTOCK[b.type] ? LIVESTOCK[b.type].product : RECIPES[b.type].out;
+      const k = Math.min(stock, LIVESTOCK[b.type] ? (PRODUCT_BUNDLE[kind] || 1) : RECIPES[b.type].bundle);
+      if (LIVESTOCK[b.type]) b.prod -= k; else b.out -= k;
+      oc.items.push({ p: 0, hay: 0, k: kind, n: k, p0: 0, ox: 0, oz: 0 });
+    }
 
     // гаражи сеноедов
     for (const d of this.docks) {
@@ -1155,6 +1251,10 @@ export class Buildings {
         for (let i = 0; i < b.flaps.length; i++) b.flaps[i].rotation.x = -Math.sin(b.pulse * Math.PI) * (0.5 + 0.15 * (i % 2));
       } else if (b.type === 'scanner') {
         b.head.rotation.y += dt * 1.5;
+      } else if (RECIPES[b.type]) {
+        if (this.lsTick) tickProcessing(b);
+        const v = this.viewer;
+        animateProcessing(b, dt, time, this.night || 0, !v || Math.hypot(b.cx - v.x, b.cz - v.z) < 45);
       } else if (LIVESTOCK[b.type]) {
         const n = this.animalCount ? this.animalCount(b) : 3;
         if (this.lsTick) tickProduction(b, n);
@@ -1300,7 +1400,12 @@ export class Buildings {
   serialize() {
     return this.list.map(b => {
       const o = { t: b.type, x: b.x, z: b.z, d: b.dir };
-      if (b.type === 'conveyor') o.p = b.pending + b.items.reduce((a, i) => a + i.hay, 0);
+      if (b.type === 'conveyor') {
+        o.p = b.pending + b.items.reduce((a, i) => a + (i.k ? 0 : i.hay), 0);
+        const g = b.items.filter(i => i.k).map(i => [i.k, i.n]).concat(b.pendingGoods.map(i => [i.k, i.n]));
+        if (g.length) o.g = g;
+      }
+      if (RECIPES[b.type]) { o.i = b.inp; o.q = b.out; o.ts = b.ts; o.a = +(b.acc || 0).toFixed(1); }
       if (b.type === 'harvester') o.s = Math.round(b.store + b.vehicle.hay);
       if (b.type === 'bed') { const k = this.farm.serialize(b); if (k) o.k = k; }
       if (LIVESTOCK[b.type]) { o.f = Math.round(b.feed); o.q = b.prod; o.ts = b.ts; o.a = +(b.acc || 0).toFixed(1); }   // не «t» — это тип постройки

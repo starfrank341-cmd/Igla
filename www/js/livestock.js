@@ -565,6 +565,8 @@ export function makeBarn(b, mats) {
 // ---------- производство: продвинуть по реальному времени ----------
 // b.feed — соломы в кормушке, b.prod — накоплено продукции, b.ts — момент последнего пересчёта, b.acc — недоделанное время
 export function animalsIn(b, up) { return b.type === 'coop' ? up('hens') : up('cows'); }
+// хук: сколько чего произведено (статистика, задания) — задаёт main.js
+export const lsHooks = { produced: null };
 export function tickProduction(b, n, now = Date.now()) {
   const L = LIVESTOCK[b.type];
   if (!b.ts) b.ts = now;
@@ -577,6 +579,7 @@ export function tickProduction(b, n, now = Date.now()) {
   t -= k * period;
   // нет корма или полно — время не копится (иначе после кормёжки всё созреет разом)
   b.acc = (b.feed < L.cost || b.prod >= L.cap) ? 0 : Math.min(t, period);
+  if (k && lsHooks.produced) lsHooks.produced(L.product, k, b);
   return k;
 }
 export function secondsToNext(b, n) {

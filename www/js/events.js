@@ -16,6 +16,8 @@ export class Events {
     this.bought = false;
     this.onToast = null;
     this.makeOffers = null;          // () => [{title, desc, price, apply}]
+    this.makeOrder = null;           // () => {items: [[вид, сколько]], reward, ash, done}
+    this.order = null;
 
     // повозка торговца с осликом (модель — merchant.js)
     this.model = makeMerchant();
@@ -56,6 +58,7 @@ export class Events {
         this.merchantLeft = 180;
         this.merchantT = rnd(420, 720);
         this.offers = this.makeOffers ? this.makeOffers() : [];
+        this.order = this.makeOrder ? this.makeOrder() : null;
         // встать на свободное от построек место
         const spot = this.pickSpot && this.pickSpot();
         if (spot) { this.cart.position.set(spot.x, 0, spot.z); this.cart.rotation.y = spot.ry; }

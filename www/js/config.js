@@ -48,9 +48,12 @@ export const BUILDINGS = {
   bed:       { name: 'Грядка',     icon: '🌱', price: 30, priceMult: 1.06, size: 1, max: 80, desc: 'Сажай семена, поливай и собирай урожай. Растёт по-настоящему — даже когда игра закрыта. Ставь целым участком: нажми на один угол, потом на другой.' },
   coop:      { name: 'Курятник',   icon: '🐔', price: 1500, size: 2, max: 2, desc: 'Куры несут яйца — каждое в 6 раз дороже съеденной соломы. Корми их: нажми на курятник с соломой в корзине или проведи к нему конвейер. Несутся даже когда игра закрыта.' },
   barn:      { name: 'Коровник',   icon: '🐄', price: 6000, size: 3, max: 2, desc: 'Коровы дают молоко — в 7 раз дороже съеденной соломы. Едят больше кур: корми из корзины или проведи конвейер (сеноеды будут кормить сами).' },
+  mill:      { name: 'Мельница',   icon: '🌬️', price: 5000, size: 2, max: 2, desc: 'Мелет пшеницу в муку: 2 🌾 → 1 🥣. Нажми с пшеницей в инвентаре — заберёт сырьё и отдаст готовое. Ленту от стены — мука уедет сама.' },
+  bakery:    { name: 'Пекарня',    icon: '🥖', price: 12000, size: 2, max: 2, desc: 'Печёт хлеб: 🥣 мука + 🥚 яйцо → 🍞. Хлеб стоит вдвое дороже муки и яйца вместе. Сырьё — из инвентаря или по ленте.' },
+  dairy:     { name: 'Сыроварня',  icon: '🧀', price: 20000, size: 2, max: 2, desc: 'Варит сыр: 2 🥛 → 1 🧀 — самый дорогой товар фермы. Проведи ленту от коровника — молоко поедет само.' },
   cauldron:  { name: 'Котёл',      icon: '🫕', price: 2000, size: 1, max: 1, noDemolish: true, desc: 'Переплавляет иглы. Из всех игл стога выплавляется зажигалка.' },
 };
-export const BUILD_ORDER = ['conveyor', 'harvester', 'seller', 'scanner', 'bed', 'coop', 'barn'];
+export const BUILD_ORDER = ['conveyor', 'harvester', 'seller', 'scanner', 'bed', 'coop', 'barn', 'mill', 'bakery', 'dairy'];
 
 // Ферма. time — секунд роста (полив: в 1.67 раза быстрее), yield — штук с грядки, price — цена штуки в скупке
 // (умножается на доход), unlock — сколько всего урожаев нужно собрать, чтобы открыть семена.
@@ -132,6 +135,9 @@ export const QUEST_TYPES = [
   { type: 'chicken',base: 2,   step: 0,   text: n => `Покорми курицу ${n} раза (нажми на неё)` },
   { type: 'eggs',   base: 6,   step: 2,   text: n => `Собери ${n} яиц в курятнике`, req: s => (s.buildings || []).some(b => b.t === 'coop') },
   { type: 'milk',   base: 2,   step: 1,   text: n => `Надои ${n} бидона молока`, req: s => (s.buildings || []).some(b => b.t === 'barn') },
+  { type: 'flour',  base: 6,   step: 2,   text: n => `Намели ${n} мешков муки`, req: s => (s.buildings || []).some(b => b.t === 'mill') },
+  { type: 'bread',  base: 4,   step: 1,   text: n => `Испеки ${n} буханок хлеба`, req: s => (s.buildings || []).some(b => b.t === 'bakery') },
+  { type: 'cheese', base: 2,   step: 1,   text: n => `Свари ${n} головки сыра`, req: s => (s.buildings || []).some(b => b.t === 'dairy') },
   { type: 'harvest',base: 3,   step: 1,   text: n => `Собери урожай с грядок ${n} раз`, req: s => (s.buildings || []).some(b => b.t === 'bed') },
 ];
 
@@ -156,5 +162,9 @@ export const ACHIEVEMENTS = [
   { id: 'egg1',     name: 'Свежие яйца',        icon: '🥚', ash: 1, check: s => (s.stats.eggs || 0) >= 1 },
   { id: 'egg200',   name: 'Птичница',           icon: '🐔', ash: 3, check: s => (s.stats.eggs || 0) >= 200 },
   { id: 'milk1',    name: 'Парное молоко',      icon: '🥛', ash: 2, check: s => (s.stats.milk || 0) >= 1 },
+  { id: 'flour1',   name: 'Мельник',            icon: '🌬️', ash: 2, check: s => (s.stats.flour || 0) >= 1 },
+  { id: 'bread50',  name: 'Пекарь',             icon: '🍞', ash: 4, check: s => (s.stats.bread || 0) >= 50 },
+  { id: 'cheese1',  name: 'Сыродел',            icon: '🧀', ash: 3, check: s => (s.stats.cheese || 0) >= 1 },
+  { id: 'orders5',  name: 'Поставщик',          icon: '📜', ash: 4, check: s => (s.stats.orders || 0) >= 5 },
   { id: 'quests10', name: 'Исполнительный',     icon: '📋', ash: 3, check: s => (s.stats.quests || 0) >= 10 },
 ];

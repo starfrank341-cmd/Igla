@@ -53,6 +53,9 @@ if (M === 'merchant') {
     P('barn', 0, 0, 0, { f: 900, q: 0 });
     window.__cowBarn = B.list[0];
   }
+  if (M === 'processing') { // мельница, пекарня, сыроварня — с сырьём и готовым товаром, в работе
+    P('mill', 0, 0, 0, { i: { wheat: 40 }, q: 20 }); P('bakery', 3, 0, 0, { i: { flour: 20, egg: 20 }, q: 12 }); P('dairy', 6, 0, 0, { i: { milk: 20 }, q: 10 });
+  }
   if (M === 'farm') { // все культуры на всех стадиях: ряды — культуры, столбцы — стадии (+ пустая и политая)
     const now = Date.now();
     ['wheat', 'carrot', 'sunflower'].forEach((c, row) => {

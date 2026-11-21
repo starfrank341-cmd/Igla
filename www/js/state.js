@@ -24,9 +24,9 @@ function freshState() {
     buildings: null,        // [{t, x, z, d, s}]
     harvestersBuilt: 0,
     player: null,           // {x, y, z}
-    stats: { straws: 0, needles: 0, stacks: 0, earned: 0, melted: 0, finds: 0, crows: 0, quests: 0, hand: 0, harvests: 0 },
+    stats: { straws: 0, needles: 0, stacks: 0, earned: 0, melted: 0, finds: 0, crows: 0, quests: 0, hand: 0, harvests: 0, eggs: 0, milk: 0, flour: 0, bread: 0, cheese: 0, orders: 0 },
     crops: { wheat: 0, carrot: 0, sunflower: 0 }, // урожай при себе (продаётся в скупке)
-    goods: { egg: 0, milk: 0 },  // яйца и молоко при себе (продаются в скупке)
+    goods: { egg: 0, milk: 0, flour: 0, bread: 0, cheese: 0 },  // продукция при себе (продаётся в скупке, идёт в переработку)
     seed: 'wheat',          // какие семена сажать на пустую грядку
     seenTips: {},           // подсказки-обучалки, которые уже показывались (каждая — один раз)
     // прогресс-фичи

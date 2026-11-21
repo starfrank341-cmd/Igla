@@ -13,6 +13,8 @@ import { Haystack } from './haystack.js';
 import { Needles, rollQuality } from './needles.js';
 import { Buildings } from './buildings.js';
 import { LIVESTOCK, GOODS, animalsIn, tickProduction, secondsToNext } from './livestock.js';
+import { lsHooks } from './livestock.js';
+import { RECIPES, PRODUCTS, ITEM_ORDER, itemInfo, unitValue, tickProcessing, acceptInput, secondsToNextProduct, procHooks } from './processing.js';
 import { Player } from './player.js';
 import { Controls } from './input.js';
 import { UI, fmt, fmtTime } from './ui.js';
@@ -56,6 +58,20 @@ const buildings = new Buildings(scene, stack);
 let groundDirty = true;
 buildings.onChange = () => { groundDirty = true; };
 buildings.animalCount = b => animalsIn(b, up);
+buildings.onSellGoods = (k, n, seller) => {
+  const money = Math.round(n * unitValue(k));
+  state.money += money; state.stats.earned += money;
+  const dist = Math.hypot(seller.cx - player.pos.x, seller.cz - player.pos.z);
+  sfx.coinAt(dist);
+  if (dist < 30) {
+    tmpV.set(seller.cx, 2.4, seller.cz).project(camera);
+    if (tmpV.z < 1) ui.float(`+$${fmt(money)}`, (tmpV.x * 0.5 + 0.5) * innerWidth, (-tmpV.y * 0.5 + 0.5) * innerHeight, '#9be86a');
+  }
+};
+buildings.onJam = (b, k) => {
+  const what = k === 'hay' ? '🌾 сено' : `${itemInfo(k).icon} ${itemInfo(k).name.toLowerCase()}`;
+  ui.tip('jam:' + b.type + ':' + k, `⚠️ ${BUILDINGS[b.type].name} не принимает ${what} — лента встала. Направь её в скупку или в подходящий цех`, 'warn');
+};
 buildings.onAnimalSound = (b, d) => { if (b.type === 'coop') sfx.cluck(d); else sfx.moo(d, 0.92 + ((b.x * 7 + b.z * 3) % 5) * 0.04); };   // сколько кур/коров (улучшения «Куры», «Коровы»)
 const player = new Player(scene);
 buildings.viewer = player.pos;   // животных анимируем только рядом с игроком
@@ -104,6 +120,20 @@ const game = {
     state.ash -= p.cost(l);
     state.perks[k] = l + 1;
     sfx.buy();
+    this.save();
+  },
+  fulfillOrder() {
+    const o = events.order;
+    if (!o || o.done || !events.merchantHere) return;
+    if (!o.items.every(([k, n]) => invGet(k) >= n)) { sfx.error(); ui.toast('Не хватает товара для заказа', 'warn'); return; }
+    for (const [k, n] of o.items) invAdd(k, -n);
+    state.money += o.reward; state.stats.earned += o.reward;
+    if (o.ash) state.ash += o.ash;
+    state.stats.orders = (state.stats.orders || 0) + 1;
+    o.done = true;
+    sfx.claim();
+    ui.toast(`📜 Заказ выполнен: +$${fmt(o.reward)}${o.ash ? ` и +${o.ash} пепла 🔥` : ''}`, 'good');
+    quests.checkAchievements();
     this.save();
   },
   buyOffer(i) {
@@ -372,6 +402,7 @@ const game = {
       case 'golden': events.goldenT = 0; break;
       case 'merchant': events.merchantT = 0; break;
       case 'animals': for (const b of buildings.list) if (LIVESTOCK[b.type]) { b.feed = LIVESTOCK[b.type].feedCap; b.prod = LIVESTOCK[b.type].cap - 2; b.ts = Date.now(); } break;
+      case 'goods': for (const k of ITEM_ORDER) invAdd(k, 30); break;
       case 'ripe': for (const b of buildings.farm.beds) if (b.crop) { b.crop.p = 1; b.crop.ts = Date.now(); } buildings.farm.dirty = true; break;
       case 'unlockCrops': state.stats.harvests = Math.max(state.stats.harvests || 0, 20); break;
       case 'rain': weather.timer = 0; break;
@@ -555,6 +586,26 @@ events.pickSpot = () => {
   return null;
 };
 // предложения торговца
+// заказ торговца: «привези N такого-то» — платит в 1.8 раза дороже скупки (+ иногда пепел)
+const ORDER_BASE = { wheat: 18, carrot: 12, sunflower: 6, egg: 12, milk: 4, flour: 6, bread: 4, cheese: 2 };
+events.makeOrder = () => {
+  const has = t => buildings.list.some(b => b.type === t);
+  const kinds = [];
+  if (has('bed')) for (const c of CROP_ORDER) if (game.cropUnlocked(c)) kinds.push(c);
+  if (has('coop')) kinds.push('egg');
+  if (has('barn')) kinds.push('milk');
+  if (has('mill')) kinds.push('flour');
+  if (has('bakery')) kinds.push('bread');
+  if (has('dairy')) kinds.push('cheese');
+  if (!kinds.length) return null;
+  // продукты цехов — в приоритете (они интереснее)
+  kinds.sort((a, b) => (PRODUCTS[b] ? 1 : 0) - (PRODUCTS[a] ? 1 : 0) || Math.random() - 0.5);
+  const pick = kinds.slice(0, Math.min(2, kinds.length));
+  const lvl = state.stackLevel;
+  const items = pick.map(k => [k, Math.max(1, Math.round(ORDER_BASE[k] * (1 + 0.25 * (lvl - 1)) * (0.8 + Math.random() * 0.4)))]);
+  const value = items.reduce((a, [k, n]) => a + unitValue(k) * n, 0);
+  return { items, reward: Math.max(50, Math.round(value * 1.8 / 10) * 10), ash: Math.random() < 0.5 ? 1 : 0, done: false };
+};
 events.makeOffers = () => {
   const lvl = state.stackLevel;
   const offers = [];
@@ -822,6 +873,11 @@ function interactBuilding(b) {
     case 'barn':
       tapLivestock(b);
       return;
+    case 'mill':
+    case 'bakery':
+    case 'dairy':
+      tapProcessing(b);
+      return;
     case 'cauldron':
       if (!state.carried.length) {
         ui.toast(`🫕 Котёл: переплавлено ${state.meltedThisStack}/${state.stackNeedles} игл стога. Найди остальные!`, 'info');
@@ -852,21 +908,67 @@ function interactBuilding(b) {
   }
 }
 
+// инвентарь: сколько штук вида k при себе / изменить
+function invGet(k) { return (CROPS[k] ? state.crops[k] : state.goods[k]) || 0; }
+function invAdd(k, n) { const box = CROPS[k] ? state.crops : state.goods; box[k] = (box[k] || 0) + n; }
+
+// производство (в том числе когда игра была закрыта): статистика и задания
+const STAT_OF = { egg: 'eggs', milk: 'milk', flour: 'flour', bread: 'bread', cheese: 'cheese' };
+function onProduced(kind, n) {
+  const st = STAT_OF[kind];
+  if (!st) return;
+  state.stats[st] = (state.stats[st] || 0) + n;
+  quests.track(st, n);
+  quests.checkAchievements();
+}
+lsHooks.produced = onProduced;
+procHooks.produced = onProduced;
+
+// цех (мельница, пекарня, сыроварня): забрать готовое, загрузить сырьё из инвентаря
+function tapProcessing(b) {
+  const R = RECIPES[b.type];
+  tickProcessing(b);
+  tmpV.set(b.cx, 1.4, b.cz).project(camera);
+  const sx = (tmpV.x * 0.5 + 0.5) * innerWidth, sy = (-tmpV.y * 0.5 + 0.5) * innerHeight;
+  const out = itemInfo(R.out);
+  let did = false, line = 0;
+  if (b.out > 0) {
+    const k = b.out; b.out = 0;
+    invAdd(R.out, k);
+    sfx.harvest(); vibrate(15);
+    ui.float(`+${k} ${out.icon}`, sx, sy, '#fff2c0'); line++;
+    ui.tip('sellProducts', `${out.icon} Готовое продаётся в скупке. Ленту от стены цеха — продукция поедет сама (в скупку или в следующий цех)`);
+    did = true;
+  }
+  for (const k of Object.keys(R.inputs)) {
+    const have = invGet(k);
+    if (have <= 0) continue;
+    const m = acceptInput(b, k, have);
+    if (m <= 0) continue;
+    invAdd(k, -m);
+    sfx.scoop();
+    ui.float(`${itemInfo(k).icon} → ${m}`, sx, sy + line * 34, '#e8c35a'); line++;
+    did = true;
+  }
+  if (!did) {
+    const need = Object.entries(R.inputs).map(([k, n]) => `${n} ${itemInfo(k).icon}`).join(' + ');
+    const name = BUILDINGS[b.type].name;
+    const next = secondsToNextProduct(b);
+    if (b.out >= R.outCap) ui.toast(`${name}: склад полон — забери ${out.icon}`, 'info');
+    else if (next === Infinity) ui.toast(`${name}: нужно сырьё — ${need} → 1 ${out.icon}. Принеси в инвентаре или проведи ленту`, 'warn');
+    else ui.toast(`${name}: следующее ${out.icon} через ${fmtTime(next)}`, 'info');
+  }
+  game.save();
+}
+
 // продать весь урожай при себе; возвращает выручку
 function sellCrops(worldPos) {
   let money = 0, n = 0;
-  for (const c of CROP_ORDER) {
-    const k = state.crops[c] || 0;
-    if (!k) continue;
-    money += k * CROPS[c].price * incomeMult();
-    n += k; state.crops[c] = 0;
-  }
-  // яйцо/молоко стоит дороже съеденной на него соломы (в mult раз) — кормить выгоднее, чем продавать солому
-  for (const [g, d] of Object.entries(GOODS)) {
-    const k = state.goods[g] || 0;
-    if (!k) continue;
-    money += k * d.cost * d.mult * strawValue() / (runtime.golden ? 2 : 1);
-    n += k; state.goods[g] = 0;
+  for (const k of ITEM_ORDER) {
+    const c = invGet(k);
+    if (!c) continue;
+    money += c * unitValue(k);   // урожай — по цене культуры, яйца/молоко — дороже съеденной соломы, продукты цехов — дороже сырья
+    n += c; invAdd(k, -c);
   }
   if (!n) return 0;
   money = Math.round(money);
@@ -932,10 +1034,6 @@ function tapLivestock(b) {
     const k = b.prod;
     b.prod = 0;
     state.goods[L.product] = (state.goods[L.product] || 0) + k;
-    const st = L.product === 'egg' ? 'eggs' : 'milk';
-    state.stats[st] = (state.stats[st] || 0) + k;
-    quests.track(st, k);
-    quests.checkAchievements();
     sfx.harvest(); vibrate(15);
     if (b.type === 'coop') sfx.cluck(1); else sfx.moo(2);
     ui.float(`+${k} ${L.icon}`, sx, sy, '#fff2c0');

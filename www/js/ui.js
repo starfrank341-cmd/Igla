@@ -3,6 +3,7 @@ import { RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeC
 import { state, up, needleScore, incomeMult, meltBonusOf, meltValueOf, perk, runtime } from './state.js';
 import { PERKS, ACHIEVEMENTS, FINDS } from './config.js';
 import { QUALITY } from './world.js';
+import { ITEM_ORDER, itemInfo } from './processing.js';
 
 const $ = id => document.getElementById(id);
 
@@ -101,8 +102,8 @@ export class UI {
     this.setText('needleFound', `${found}/${state.stackNeedles}`);
     this.setText('carried', String(state.carried.length));
     $('carriedPill').classList.toggle('hidden', !state.carried.length);
-    const crops = CROP_ORDER.filter(c => state.crops[c] > 0).map(c => `${CROPS[c].icon}${state.crops[c]}`)
-      .concat([['egg', '🥚'], ['milk', '🥛']].filter(([k]) => state.goods && state.goods[k] > 0).map(([k, i]) => `${i}${state.goods[k]}`)).join(' ');
+    const inv = k => (CROPS[k] ? state.crops[k] : state.goods && state.goods[k]) || 0;
+    const crops = ITEM_ORDER.filter(k => inv(k) > 0).map(k => `${itemInfo(k).icon}${inv(k)}`).join(' ');
     this.setText('crops', crops);
     $('cropsPill').classList.toggle('hidden', !crops);
     const totalStraws = g.stack.total * STACK.straws;
@@ -360,6 +361,15 @@ export class UI {
     const ev = this.game.events;
     if (!ev.merchantHere) return '<p class="empty">Торговец уехал. Он вернётся позже!</p>';
     let h = `<div class="best-card">🧔 «Здравствуй, фермер! Выбирай — продам что-то одно.»<br><small>Уедет через ${ev.fmtLeft(ev.merchantLeft)}. Баланс: $${fmt(state.money)}</small></div>`;
+    // заказ: что привезти, сколько есть при себе, награда
+    if (ev.order) {
+      const o = ev.order;
+      const inv = k => (CROPS[k] ? state.crops[k] : state.goods && state.goods[k]) || 0;
+      const ok = o.items.every(([k, n]) => inv(k) >= n);
+      const list = o.items.map(([k, n]) => `<span class="ord ${inv(k) >= n ? 'ok' : ''}">${itemInfo(k).icon} ${Math.min(inv(k), n)}/${n}</span>`).join(' ');
+      h += this.card({ icon: '📜', name: `Заказ ${o.done ? '— выполнен' : ''}`, desc: `Привези: ${list}`, info: `Награда: $${fmt(o.reward)}${o.ash ? ` + 🔥${o.ash}` : ''}`,
+        btn: o.done ? 'Готово' : 'Отдать', action: 'order', disabled: o.done || !ok, cls: o.done ? 'owned' : '' });
+    }
     (ev.offers || []).forEach((o, i) => {
       h += this.card({ icon: o.icon, name: o.title, desc: o.desc, btn: ev.bought ? 'Продано' : `$${fmt(o.price)}`, action: `offer:${i}`, disabled: ev.bought || state.money < o.price });
     });
@@ -425,6 +435,7 @@ export class UI {
         <button data-act="adm:merchant">🛒 Торговец</button>
         <button data-act="adm:ripe">🌾 Урожай созрел</button>
         <button data-act="adm:animals">🐄 Накормить животных</button>
+        <button data-act="adm:goods">📦 +30 всех товаров</button>
         <button data-act="adm:unlockCrops">🌻 Все семена</button>
         <button data-act="adm:rain">🌧️ Погода дальше</button>
         <button data-act="adm:crow">🐦 Ворона</button>
@@ -476,6 +487,7 @@ export class UI {
     else if (cmd === 'perk') g.buyPerk(arg);
     else if (cmd === 'claim') g.claimQuest(+arg);
     else if (cmd === 'offer') g.buyOffer(+arg);
+    else if (cmd === 'order') g.fulfillOrder();
     else if (cmd === 'plant') { if (g.plant(this.seedBed, arg)) { this.close(); return; } }
     else if (cmd === 'plantall') { if (g.plantAll(arg)) { this.close(); return; } }
     else if (cmd === 'adm') { if (g.admin(arg, arg2) === 'close') { this.close(); return; } }
@@ -492,3 +504,4 @@ export class UI {
     this.game.save();
   }
 }
+
