@@ -100,6 +100,18 @@ function cornerBeltGeometry() {
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 const _ml = new THREE.Matrix4();
 
+// одна прямая клетка (для «чертежа» при стройке): [{geo, m}] в локальных координатах клетки
+export function conveyorPieceParts() {
+  return [
+    { geo: baseGeometry() },
+    { geo: wallGeometry(), m: new THREE.Matrix4().makeRotationY(Math.PI).setPosition(0, 0, HW) },
+    { geo: wallGeometry(), m: new THREE.Matrix4().setPosition(0, 0, -HW) },
+    { geo: straightBeltGeometry() },
+    { geo: rollerGeometry(), m: new THREE.Matrix4().makeTranslation(-0.47, 0, 0) },
+    { geo: rollerGeometry(), m: new THREE.Matrix4().makeTranslation(0.47, 0, 0) },
+  ];
+}
+
 export class ConveyorMeshes {
   constructor(scene, beltTex, max = 1500) {
     const vc = new THREE.MeshLambertMaterial({ vertexColors: true });

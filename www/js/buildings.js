@@ -1,5 +1,6 @@
 // Постройки на сетке 1×1 м: конвейеры, скупки, гаражи сеноедов, котёл, сканер.
-import { Farm } from './farm.js';
+import { Farm, frameGeometry as bedFrameGeometry, soilGeometry as bedSoilGeometry } from './farm.js';
+import { Blueprint } from './blueprint.js';
 import { makeCoop, makeBarn, animateLivestock, tickProduction, LIVESTOCK } from './livestock.js';
 import { bakeStatic, refsOf } from './bake.js';
 import * as THREE from '../vendor/three.module.min.js';
@@ -7,7 +8,7 @@ import { BUILDINGS, DIRS, STACK, BUNDLE, MACHINE_NAME } from './config.js';
 import { textTexture } from './world.js';
 import { strawTexture, hayClumpGeometry, hayClumpMaterial } from './haystack.js';
 import { makeBlob } from './environment.js';
-import { ConveyorMeshes, classify, itemPose, pathLength } from './conveyor.js';
+import { ConveyorMeshes, classify, itemPose, pathLength, conveyorPieceParts } from './conveyor.js';
 const SELLER_W = 1.86, SELLER_H = 1.35;
 
 const MAX_CONV = 1500;
@@ -267,16 +268,8 @@ export class Buildings {
     this.items.castShadow = true;
     scene.add(this.items);
 
-    // призрак для строительства
-    this.ghost = new THREE.Group();
-    this.ghostBox = new THREE.Mesh(new THREE.BoxGeometry(1, 0.6, 1), new THREE.MeshBasicMaterial({ color: 0x33ff55, transparent: true, opacity: 0.4, depthWrite: false }));
-    this.ghostBox.position.y = 0.3;
-    this.ghostArrow = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    this.ghostArrow.rotation.z = -Math.PI / 2;
-    this.ghostArrow.position.set(0.25, 0.9, 0);
-    this.ghost.add(this.ghostBox, this.ghostArrow);
-    this.ghost.visible = false;
-    scene.add(this.ghost);
+    // «чертёж» для строительства: голограмма модели + сетка клеток (blueprint.js)
+    this.bp = new Blueprint(scene, type => this.ghostSource(type));
 
     this.harvMats = {
       body: new THREE.MeshLambertMaterial({ color: 0xf07a1a }),
@@ -379,18 +372,44 @@ export class Buildings {
     this.updateSellerPorts();
   }
 
-  // призрак постройки; w, d — размер участка в клетках (для грядок можно выделить прямоугольник)
+  // чертёж постройки; w, d — размер участка в клетках (для грядок можно выделить прямоугольник)
   setGhost(type, x, z, dir, valid, w = 0, d = 0) {
-    if (!type) { this.ghost.visible = false; return; }
-    const s = BUILDINGS[type].size;
-    const W = w || s, D = d || s;
-    this.ghost.visible = true;
-    this.ghost.position.set(x + (W - 1) / 2, 0, z + (D - 1) / 2);
-    this.ghost.scale.set(W, w ? 0.5 : 1, D);
-    this.ghost.rotation.y = -dir * Math.PI / 2;
-    this.ghostArrow.visible = !!BUILDINGS[type].rotate;
-    this.ghostBox.material.color.setHex(valid ? 0x33ff55 : 0xff3333);
+    if (!type) { this.bp.hide(); return; }
+    const def = BUILDINGS[type];
+    this.bp.set(type, x, z, dir, valid, def.size, w, d, (tx, tz) => this.cellFree(tx, tz), 'build', !!def.rotate);
   }
+  // снос: постройка под прицелом подсвечивается красным чертежом
+  setDemolishGhost(b) {
+    if (!b) { this.bp.hide(); return; }
+    this.bp.set(b.type, b.x, b.z, b.type === 'conveyor' || b.type === 'harvester' ? b.dir : b.dir, false, b.size, 0, 0, () => false, 'demolish');
+  }
+  cellFree(tx, tz) {
+    if (this.grid.has(key(tx, tz))) return false;
+    const d = Math.hypot(tx, tz);
+    return d >= STACK.radius + 1.2 && d <= 66;
+  }
+  // исходная модель для чертежа: та же, что строится (без «содержимого» — сена, животных, табличек, огня)
+  ghostSource(type) {
+    const dummy = new THREE.MeshBasicMaterial();
+    if (type === 'conveyor') {
+      const g = new THREE.Group();
+      for (const part of conveyorPieceParts()) { const m = new THREE.Mesh(part.geo, dummy); if (part.m) m.applyMatrix4(part.m); g.add(m); }
+      return g;
+    }
+    if (type === 'bed') { const g = new THREE.Group(); g.add(new THREE.Mesh(bedFrameGeometry(), dummy), new THREE.Mesh(bedSoilGeometry(), dummy)); return g; }
+    const def = BUILDINGS[type];
+    if (!def || !this['make_' + type]) return null;
+    const b = { type, x: 0, z: 0, dir: 0, size: def.size, items: null, pending: 0, store: 0, feed: 0, prod: 0, ts: Date.now(), acc: 0, cx: 0, cz: 0 };
+    const g = this['make_' + type](b);
+    for (const k of ['hay', 'hay2', 'eggs', 'cans', 'hens', 'warn', 'liquid', 'meltGlow', 'bubbles', 'drone', 'flames', 'glow', 'label', 'sign', 'lamps', 'smoke']) {
+      const v = b[k]; if (!v) continue;
+      (Array.isArray(v) ? v : [v]).forEach(o => { if (o && o.isObject3D) o.visible = false; });
+    }
+    if (b.cow) for (const m of Object.values(b.cow)) m.visible = false;
+    g.traverse(o => { if (o.isSprite || o.isPoints) o.visible = false; });
+    return g;
+  }
+
 
   // ---------- модели ----------
   // Скупка: постоянная часть (цоколь, крыша, вывески, монета) + стены, которые пересобираются,
@@ -1020,6 +1039,7 @@ export class Buildings {
 
   update(dt, time) {
     this.beltTex.offset.x -= dt * this.speed;
+    this.bp.update(time);
     this.lsT = (this.lsT || 0) - dt;
     this.lsTick = this.lsT <= 0;
     if (this.lsTick) this.lsT = 1;

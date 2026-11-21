@@ -1260,6 +1260,7 @@ function frame(ts = 0) {
   const area = game.bedArea();
   if (area) buildings.setGhost('bed', area.x0, area.z0, 0, area.cells.length > 0 && state.money >= game.buildPrice('bed'), area.w, area.d);
   else if (game.build && game.build.type !== 'demolish') buildings.setGhost(game.build.type, game.build.x, game.build.z, game.build.dir, buildings.canPlace(game.build.type, game.build.x, game.build.z));
+  else if (game.build && game.build.type === 'demolish') { const h = buildings.raycast(aimRay()); buildings.setDemolishGhost(h && !BUILDINGS[h.b.type].noDemolish ? h.b : null); }
   else buildings.setGhost(null);
 
   // переплавка

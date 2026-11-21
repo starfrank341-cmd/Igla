@@ -192,7 +192,7 @@ const LAYOUT = {
 
 // ---------- грядка: короб из досок и земля с бороздами ----------
 const SOIL_Y = 0.15;
-function frameGeometry() {
+export function frameGeometry() {
   const G = new Geo();
   const woods = [0x9a6a3c, 0x8d6034, 0xa2733f, 0x93653a];
   const L = 0.94, T = 0.07, H = 0.18;
@@ -207,7 +207,7 @@ function frameGeometry() {
   for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) G.add(new THREE.BoxGeometry(0.075, 0.24, 0.075), 0x6e4a26, M(x * (L / 2 - 0.03), 0.12, z * (L / 2 - 0.03)), 0.15);
   return G.build();
 }
-function soilGeometry() {
+export function soilGeometry() {
   const S = 0.8, N = 12;
   const g = new THREE.PlaneGeometry(S, S, N, N);
   g.rotateX(-Math.PI / 2);
