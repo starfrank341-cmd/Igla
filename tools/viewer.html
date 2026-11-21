@@ -36,6 +36,7 @@ if (M === 'merchant') {
 } else {
   // постройки: m=seller | harvester | cauldron | scanner | farm
   const B = new Buildings(scene, fakeStack);
+  window.__B = B;   // для проверочных скриптов
   const P = (t, x, z, d = 0, extra) => B.place(t, x, z, d, extra);
   if (M === 'seller') { P('seller', 0, 0); P('conveyor', -1, 0, 0); P('conveyor', -2, 0, 0); P('conveyor', 0, 2, 3); P('conveyor', 0, 3, 3); P('conveyor', 2, 1, 2); P('conveyor', 3, 1, 2);
     for (const c of B.conveyors) B.dropOn(c, 30); }
@@ -66,9 +67,9 @@ if (M === 'merchant') {
     if (M === 'vehicle') for (const d of B.docks) { d.vehicle.hay = 40; d.vehicle.group.position.set(0, 0, 0); d.vehicle.group.rotation.set(0, 0, 0); }
     if (M === 'cow') { const b = window.__cowBarn, pose = q.get('pose') || 'stand';
       for (const ch of b.group.children) ch.visible = Object.values(b.cow).includes(ch);
-      const c = b.cowAI[0]; if (c) { c.x = 0; c.z = 0; c.yaw = 0; c.wait = 99;
-        if (pose === 'walk') { c.moving = true; c.tx = 5; c.tz = 0; } else { c.moving = false; }
-        if (pose === 'graze') { c.neck = -1.1; c.head = 0.95; } else if (pose === 'stand') { c.neck = 0.08; c.head = 0; } } } };
+      const c = b.cowAI[0]; if (c) { c.x = 0; c.z = 0; c.yaw = 0; c.wt = 99;
+        if (pose === 'walk') { c.plan = [{ t: 'fwd', x: 50, z: 0 }]; c.step = 0; } else { c.plan = null; c.act = pose === 'graze' ? 'graze' : pose === 'eat' ? 'eat' : 'chew'; c.actT = 99; }
+        if (pose === 'graze') { c.neck = -1.1; c.head = 0.95; c.look = 0; } else if (pose === 'stand') { c.neck = 0.06; c.head = 0.02; c.look = 0; } else if (pose === 'eat') { c.neck = -0.28; c.head = 0.12; c.look = 0; } } } };
 }
 
 const yaw = +(q.get('yaw') ?? 0.7), pitch = +(q.get('pitch') ?? 0.35), dist = +(q.get('dist') ?? 6);
