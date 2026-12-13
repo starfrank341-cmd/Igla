@@ -1,3 +1,5 @@
+import { festivals } from './seasonal.js';
+import { syncMusic } from './audio.js';
 // HTML-интерфейс поверх 3D: HUD, инструменты, стройка, магазин, иглы, админ-меню.
 import { TRAITS, SEASONS, RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, STACK, CROPS, CROP_ORDER } from './config.js';
 import { state, up, needleScore, incomeMult, meltBonusOf, meltValueOf, perk, runtime } from './state.js';
@@ -52,6 +54,12 @@ export class UI {
     $('panelBody').addEventListener('change', e => this.onPanelChange(e));
     // ползунок чувствительности — применяется сразу, пока его двигают
     $('panelBody').addEventListener('input', e => {
+      if (e.target.dataset.set === 'musicVolume') {
+        state.settings.musicVolume = +e.target.value;
+        $('musicVal').textContent = e.target.value + '%';
+        syncMusic();
+        return;
+      }
       if (e.target.dataset.set !== 'sens') return;
       state.settings.sens = +e.target.value; this.game.applySens();
       const v = $('sensVal'); if (v) v.textContent = (+e.target.value).toFixed(1);
@@ -115,6 +123,11 @@ export class UI {
     this.setText('clock', runtime.rain > 0.5 ? g.world.clockText().replace(/^\S+/, '🌧️') : g.world.clockText());
     // таймеры событий
     const evs = [];
+    const f = state.festival;
+    if (f && !f.rest && f.season === state.season) {
+      const d = festivals[f.season];
+      evs.push(`<span class="ev luck">${d.title} · ${g.events.fmtLeft(f.left)}<br>${d.task} · ${f.progress}/${d.goal}<br>🎁 ${d.prize}</span>`);
+    }
     if (state.goldHay > 0) evs.push(`<span class="ev gold">✨ Золотое сено · ${state.goldHay}</span>`);
     if (state.rush > 0) evs.push(`<span class="ev gold">🎁 Хват ×2 · ${g.events.fmtLeft(state.rush)}</span>`);
     if (state.wetness > 0.01) evs.push(`<span class="ev">💧 Влажность · ${Math.round(state.wetness*100)}%</span>`);
@@ -300,6 +313,7 @@ export class UI {
     const q = state.settings;
     return `<div class="set-list">
       <div class="set-row"><span>🔊 Звук</span><label class="sw"><input type="checkbox" data-set="sound" ${q.sound ? 'checked' : ''}><i></i></label></div>
+      <div class="set-row"><span>🎵 Музыка</span><span class="sens"><input aria-label="Громкость музыки" type="range" data-set="musicVolume" min="0" max="100" step="5" value="${q.musicVolume}"> <b id="musicVal">${q.musicVolume}%</b></span></div>
       <div class="set-row"><span>📳 Вибрация</span><label class="sw"><input type="checkbox" data-set="vibro" ${q.vibro ? 'checked' : ''}><i></i></label></div>
       <div class="set-row"><span>🖐️ Чувствительность обзора</span><span class="sens"><input type="range" data-set="sens" min="0.3" max="2.5" step="0.1" value="${q.sens || 1}"> <b id="sensVal">${(+q.sens || 1).toFixed(1)}</b></span></div>
       <div class="set-row"><span>🎨 Графика</span><select data-set="quality">${Object.entries(QUALITY).map(([k, v]) => `<option value="${k}" ${q.quality === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></div>
@@ -513,6 +527,7 @@ export class UI {
     if (!k) return;
     if (k.startsWith('adm:')) state.admin[k.slice(4)] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
     else state.settings[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'range' ? +e.target.value : e.target.value;
+    if (k === 'musicVolume' || k === 'sound') syncMusic();
     if (k === 'quality') this.game.applyQuality();
     if (k === 'sens') this.game.applySens();
     this.game.save();

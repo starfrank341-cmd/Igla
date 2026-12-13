@@ -1,3 +1,4 @@
+import { advanceFestival, updateFestival } from './seasonal.js';
 import { AdminMarkers } from './adminMarkers.js';
 // Точка входа: игровой цикл, взаимодействия, стройка, экономика.
 import * as THREE from '../vendor/three.module.min.js';
@@ -20,7 +21,7 @@ import { RECIPES, PRODUCTS, ITEM_ORDER, itemInfo, unitValue, tickProcessing, acc
 import { Player } from './player.js';
 import { Controls } from './input.js';
 import { UI, fmt, fmtTime } from './ui.js';
-import { sfx, vibrate } from './audio.js';
+import { sfx, vibrate, syncMusic } from './audio.js';
 
 // дождаться игрового шрифта (для вывесок на холстах), но не дольше 1.5 с
 try { await Promise.race([Promise.all([document.fonts.load('900 32px Rubik'), document.fonts.load('700 16px Rubik')]), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
@@ -443,6 +444,7 @@ const game = {
         buildings.clearAll();
         meltQueue.length = 0;
         setupNewGame();
+        syncMusic();
         ui.toast('Прогресс сброшен', 'info');
         return 'close';
     }
@@ -462,6 +464,10 @@ const game = {
 };
 
 const ui = new UI(game);
+function festivalNotice(text, kind) {
+  ui.toast(text, kind);
+  if (kind === 'good') sfx.claim();
+}
 delivery.onApproach = () => ui.toast('🚚 К стогу едет грузовик с сеном!', 'info');
 delivery.onUnload = added => {
   ui.toast('🚚 Привезли <b>+' + fmt(added) + '</b> соломы!' +
@@ -485,6 +491,7 @@ function addNeedle(n) {
   const prevBest = state.carried.reduce((b, x) => (!b || needleScore(x) > needleScore(b) ? x : b), null);
   state.carried.push(rec);
   state.stats.needles++;
+  advanceFestival(3, 1, festivalNotice);
   const r = RARITIES[n.r];
   // автоматическое сравнение
   let cmp = '';
@@ -545,6 +552,7 @@ function sell(hay, worldPos, gold = 0) {
   state.money += money;
   state.stats.earned += money;
   state.stats.straws += hay;
+  advanceFestival(2, hay, festivalNotice);
   // звук и надпись — только рядом со скупкой
   const dist = Math.hypot(worldPos.x - player.pos.x, worldPos.z - player.pos.z);
   sfx.coinAt(dist);
@@ -570,6 +578,7 @@ stack.onBurnedOut = () => {
 
 // ---------- находки, животные, события ----------
 finds.onCollect = f => {
+  advanceFestival(3, 1, festivalNotice);
   const k = f.kind;
   const money = Math.round((k.money[0] + Math.random() * (k.money[1] - k.money[0])) * Math.max(1, state.stackLevel * 0.6) * (1 + 0.25 * perk('treasure')));
   state.money += money;
@@ -885,6 +894,8 @@ function takeStraws(ids, point, perChunk) {
     lastGrab = performance.now();
     state.basket += total;
     state.goldHay += gold;
+    advanceFestival(0, total, festivalNotice);
+    advanceFestival(1, gold, festivalNotice);
     if (gold) ui.tip('goldHay', '✨ Золотое сено продаётся в 10 раз дороже! Отнеси в скупку или положи на конвейер.');
     quests.track('straws', total);
     player.grab();
@@ -1396,6 +1407,7 @@ function frame(ts = 0) {
   stack.material.color.setRGB(1 - 0.33 * state.wetness, 1 - 0.38 * state.wetness, 1 - 0.2 * state.wetness);
   world.overcast = weather.k;
   world.update(time, player.pos);
+  updateFestival(dt, festivalNotice);
   events.update(dt, time, stackMod().golden || 1, world.night);
   finds.update(dt, time, player.pos, player.hand);
   animals.update(dt, time, player.pos, state.basket, world.night);

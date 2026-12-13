@@ -10,7 +10,7 @@ function freshState() {
     v: GAME_VERSION,
     money: 150,
     goldHay: 0,
-    season: 0, seasonTime: 0, wetness: 0, rush: 0,
+    festival: null, season: 0, seasonTime: 0, wetness: 0, rush: 0,
     basket: 0,              // соломинок в корзине
     tool: 'hand',
     owned: { hand: true },  // купленные инструменты
@@ -42,7 +42,7 @@ function freshState() {
     chickens: 4,
     findsLeft: 0,
     stack: null,
-    settings: { sound: true, vibro: true, quality: 'high', sens: 1, fpsCap: 0 },
+    settings: { sound: true, musicVolume: 30, vibro: true, quality: 'high', sens: 1, fpsCap: 0 },
     admin: { showNeedles: false, showChests: false, showFinds: false, showGold: false, lockSeason: false, timeScale: 1, fps: false },
   };
 }

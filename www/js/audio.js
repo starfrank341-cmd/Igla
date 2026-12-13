@@ -244,3 +244,24 @@ export function vibrate(ms) {
     try { navigator.vibrate(ms); } catch (e) {}
   }
 }
+
+// Локальная запись воспроизводится потоково, без синтеза в игровом цикле.
+let music;
+export function syncMusic() {
+  const { sound, musicVolume } = state.settings;
+  if (!sound || !musicVolume || document.hidden) {
+    music?.pause();
+    return;
+  }
+  if (!music) {
+    music = new Audio('audio/meadow.ogg');
+    music.loop = true;
+  }
+  music.volume = musicVolume / 100;
+  if (music.paused) music.play().catch(() => {}); // повтор после жеста, если WebView запретил автозапуск
+}
+function startMusic() {
+  if (!music || music.paused) syncMusic();
+}
+for (const key of ['pointerup', 'keydown']) document.addEventListener(key, startMusic, true);
+document.addEventListener('visibilitychange', syncMusic);

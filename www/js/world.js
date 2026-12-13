@@ -1,3 +1,4 @@
+import { seasonalDecor } from './seasonal.js';
 // Сцена, рендерер, освещение и окружение: небо с облаками, трава с ветром, деревья, холмы, тени.
 import * as THREE from '../vendor/three.module.min.js';
 import { addEnvironment, registerClearable, clearGround } from './environment.js';
@@ -92,6 +93,7 @@ export function createWorld(canvas, qualityKey = 'high') {
   addFence(scene);
   addRocks(scene);
 
+  const setDecor = seasonalDecor(scene);
   const world = {
     renderer, scene, camera, sun, quality: qualityKey,
     setSeason(i) {
@@ -102,6 +104,7 @@ export function createWorld(canvas, qualityKey = 'high') {
       grass.visible = i !== 3;
       grass.material.color.setHex(i === 2 ? 0xff9430 : 0xffffff);
       env.setSeason(i);
+      setDecor(i);
     },
     setShadows() { /* теневые карты отключены */ },
     // убрать траву/цветы/кусты/камни с клеток, занятых постройками: occ(ix, iz) → true, если клетка занята
