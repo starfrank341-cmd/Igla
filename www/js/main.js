@@ -443,7 +443,7 @@ const game = {
     state.buildings = buildings.serialize();
     state.player = { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2) };
     state.look = { y: +controls.yaw.toFixed(3), p: +controls.pitch.toFixed(3) };
-    state.stack = { seed: stack.seed, harvested: stack.harvested, delivery: delivery.job && { ...delivery.job }, data: stack.snapshot(), needles: needles.snapshot() };
+    state.stack = { seed: stack.seed, delivery: delivery.job && { full: true, added: delivery.job.added }, data: stack.snapshot(), needles: needles.snapshot() };
     state.findsLeft = finds.hiddenCount();
     saveState();
   },
@@ -453,7 +453,7 @@ const ui = new UI(game);
 delivery.onApproach = () => ui.toast('🚚 К стогу едет грузовик с сеном!', 'info');
 delivery.onUnload = added => {
   ui.toast('🚚 Привезли <b>+' + fmt(added) + '</b> соломы!' +
-    (needles.hiddenCount() ? ' Иглы сдвинулись к поверхности.' : ''), 'good');
+    (needles.hiddenCount() ? ' Иглы остаются в сене ближе к краю.' : ''), 'good');
   saveT = 7; // сохраняем через секунду, не нагружая кадр разгрузки
 };
 
@@ -541,8 +541,7 @@ function sell(hay, worldPos) {
 }
 
 stack.onBurnedOut = () => {
-  delivery.reset();
-  stack.harvested = 0;
+  delivery.reset(true);
   const reward = 2000 * state.stackLevel;
   const ash = ashForStack(state.stackLevel);
   state.money += reward;
@@ -1287,13 +1286,12 @@ function setupNewGame() {
 if (hadSave && state.stack && state.stack.data && state.buildings) {
   for (const b of state.buildings) buildings.place(b.t, b.x, b.z, b.d, b);
   stack.generate(state.stack.seed, state.stack.data);
-  // Старому сохранению засчитываем уже разобранное сено, максимум один рейс.
-  stack.harvested = state.stack.harvested ?? Math.min(stack.deliveryEvery, stack.total * STACK.straws - stack.strawsLeft);
   if (!stack.remaining && state.stackNeedles > 0 && state.meltedThisStack >= state.stackNeedles) {
     // В старой версии на пустом стоге зажигалку могли не выдать.
     state.hasLighter = true;
   }
-  if (state.stack.delivery) delivery.job = { ...state.stack.delivery };
+  // Повторный проход пропустит уже заполненные колонки и учтёт свежие выемки.
+  if (state.stack.delivery?.full) delivery.job = { index: 0, added: state.stack.delivery.added };
   needles.restore(state.stack.needles);
   if (state.player) player.pos.set(state.player.x, state.player.y, state.player.z);
   if (state.look) { controls.yaw = state.look.y; controls.pitch = state.look.p; }

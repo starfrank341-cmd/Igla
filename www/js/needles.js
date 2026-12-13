@@ -163,7 +163,7 @@ export class Needles {
 
   pushOutward() {
     const s = this.stack;
-    const used = new Set();
+    const used = new Set(this.list.filter(n => n.state === 'hidden').map(n => n.chunk));
     for (const n of this.list) {
       if (n.state !== 'hidden' || n.depth == null) continue;
       const depth = n.depth;
@@ -174,23 +174,19 @@ export class Needles {
       const ix = Math.round(Math.cos(angle) * r / STACK.cell);
       const iz = Math.round(Math.sin(angle) * r / STACK.cell);
       const dest = s.colAt(ix, iz);
-      // С каждой поставкой уменьшаем глубину минимум на три слоя.
-      let level = dest ? Math.max(0, dest.cells.length - 1 - Math.max(0, depth - 3)) : 0;
-      while (dest && used.has(dest.cells[level])) level++;
-      const id = dest?.cells[level];
-      if (id === undefined) {
-        this.expose(n);
-        // На свободной полосе перед постройками иглу всегда можно подобрать.
-        n.to.set(ix * STACK.cell, 0, iz * STACK.cell).clampLength(0, STACK.radius + 0.45);
-      } else {
-        n.chunk = id;
-        s.chunkPos(id, n.pos);
-        n.mesh.position.copy(n.pos);
-        if (level === dest.cells.length - 1) {
-          this.expose(n);
-          n.to.copy(n.pos);
-        } else used.add(id);
+      // У края оставляем иглу в её пучке. Внутри двигаем только в закрытые
+      // пучки, чтобы разгрузка сама по себе не выбрасывала иглы наружу.
+      if (dest && dest.firstVisible > 0) {
+        let level = Math.min(dest.firstVisible - 1, Math.max(0, dest.cells.length - 1 - Math.max(1, depth - 3)));
+        while (level >= 0 && used.has(dest.cells[level])) level--;
+        if (level >= 0) {
+          used.delete(n.chunk);
+          n.chunk = dest.cells[level];
+          used.add(n.chunk);
+        }
       }
+      s.chunkPos(n.chunk, n.pos);
+      n.mesh.position.copy(n.pos);
     }
   }
 

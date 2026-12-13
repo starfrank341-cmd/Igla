@@ -384,9 +384,9 @@ export class UI {
       <div><b>Стог №${state.stackLevel}</b>: найдено игл ${found} из ${state.stackNeedles}, переплавлено ${state.meltedThisStack} из ${state.stackNeedles}</div>
       <div class="prog"><div style="width:${(state.meltedThisStack / Math.max(1, state.stackNeedles)) * 100}%"></div></div>
       <div>${state.hasLighter ? '🔥 Зажигалка готова! Подожги стог.' : 'Переплавь в котле ВСЕ иглы стога — получишь зажигалку и сможешь сжечь стог.'}</div>
-      <div>🚚 ${g.stack.fire ? 'Во время пожара поставки остановлены' : g.delivery.left ?
+      <div>🚚 ${g.stack.fire ? 'Во время пожара поставки остановлены' : g.delivery.job ? 'Идёт разгрузка.' : g.delivery.left ?
         'До поставки собери ещё ' + g.delivery.left.toLocaleString('ru-RU') + ' соломинок. Сеноеды тоже помогают.' :
-        'Грузовик уже в пути!'} При разгрузке иглы сдвигаются к поверхности.</div>
+        'Грузовик уже в пути!'} Когда останется меньше 50%, грузовик пополнит стог до 100%. Иглы останутся внутри.</div>
       <div>Постоянный бонус от переплавки: <b>+${Math.round(state.meltBonus * 100)}%</b> к доходу</div>
       ${state.bestEver ? `<div>Лучшая найденная: <b style="color:${RARITIES[state.bestEver.r].color}">${RARITIES[state.bestEver.r].name} ${state.bestEver.q}%</b></div>` : ''}
     </div>`;

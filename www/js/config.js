@@ -68,11 +68,11 @@ export const BUNDLE = 10; // соломинок в одном тюке на ко
 // Улучшения. value(lvl) — текущее значение.
 export const UPGRADES = {
   grab:         { desc: 'Сколько соломинок рука берёт из стога за одно нажатие.', name: 'Хват (соломинок за раз)', icon: '✋', max: 29, base: 40,   mult: 1.42, value: l => 1 + l,             fmt: v => `${v} шт` },
-  basket:       { desc: 'Сколько соломы помещается в корзину.', name: 'Корзина',            icon: '🧺', max: 30, base: 50,   mult: 1.4,  value: l => 30 + l * 30 + 3 * l * l, fmt: v => `${v} шт` }, // каждый уровень добавляет больше места: +33, +39, +45…
+  basket:       { desc: 'Сколько соломы помещается в корзину.', name: 'Корзина',            icon: '🧺', max: 30, base: 50,   mult: 1.4,  value: l => 40 + l * 40 + 4 * l * l, fmt: v => `${v} шт` }, // каждый уровень добавляет больше места: +44, +52, +60…
   hayPrice:     { desc: 'Сколько платит скупка за каждую соломинку.', name: 'Цена соломы',        icon: '💰', max: 30, base: 120,  mult: 1.55, value: l => 0.5 * (1 + l * 0.3),  fmt: v => `$${v.toFixed(2)} / шт` },
   walk:         { desc: 'Как быстро ты ходишь (бег — ещё в 1.7 раза быстрее).', name: 'Скорость ходьбы',    icon: '👟', max: 10, base: 150,  mult: 1.6,  value: l => 4 + l * 0.5,          fmt: v => `${v.toFixed(1)} м/с` },
   conveyor:     { desc: 'Как быстро ленты везут тюки в скупку.', name: 'Скорость конвейеров',icon: '⏩', max: 15, base: 150,  mult: 1.6,  value: l => 1.2 + l * 0.3,        fmt: v => `${v.toFixed(1)} кл/с` },
-  shovel:       { desc: 'Вилы захватывают все пучки в этом радиусе.', name: 'Радиус вил',         icon: '🔱', max: 12, base: 200,  mult: 1.6,  value: l => 0.6 + l * 0.12, req: 'shovel',   fmt: v => `${v.toFixed(2)} м` },
+  shovel:       { desc: 'Вилы захватывают все пучки в этом радиусе.', name: 'Радиус вил',         icon: '🔱', max: 12, base: 200,  mult: 1.6,  value: l => 0.6 + l * 0.10, req: 'shovel',   fmt: v => `${v.toFixed(2)} м` },
   detector:     { desc: 'С какого расстояния металлоискатель слышит спрятанную иглу.', name: 'Дальность детектора',icon: '📡', max: 15, base: 300,  mult: 1.55, value: l => 3 + l * 0.8,   req: 'detector', fmt: v => `${v.toFixed(1)} м` },
   harvSpeed:    { desc: 'Как быстро ездят сеноеды.', name: 'Скорость сеноедов',  icon: '⚙️', max: 15, base: 600,  mult: 1.55, value: l => 1 + l * 0.25,  req: 'harvester', fmt: v => `x${v.toFixed(2)}` },
   harvRate:     { desc: 'Сколько сена сеноед загребает в секунду.', name: 'Аппетит сеноедов',   icon: '😋', max: 20, base: 500,  mult: 1.5,  value: l => 6 + l * 4,     req: 'harvester', fmt: v => `${v} шт/с` },

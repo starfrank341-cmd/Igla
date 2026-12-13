@@ -435,8 +435,7 @@ export class Haystack {
       }
     }
     this.total = id;
-    this.harvested = 0;
-    this.deliveryEvery = Math.round(id * SPC * 0.10);
+    this.refillDirty = null;
     this.slot.fill(-1);
     this.visCount = 0;
     this.falling.clear();
@@ -526,7 +525,7 @@ export class Haystack {
     const t = Math.min(n, this.straws[id]);
     this.straws[id] -= t;
     this.strawsLeft -= t;
-    if (!this.fire) this.harvested += t;
+    this.refillDirty?.add(this.col[id]);
     if (this.straws[id] === 0) {
       this.removeChunk(id);
       this.coreT = 0; // после сбора обновляем срез уже в ближайшем кадре
@@ -534,53 +533,45 @@ export class Haystack {
     return t;
   }
 
-  // Добавляем сено пропорционально выемкам, сохраняя исходные номера пучков.
-  // Порядок в колонке совпадает с generate(seed, snapshot) после перезагрузки.
+  // Восстанавливаем целые колонки в том же порядке, что при загрузке сохранения.
   refillStep(job, limit) {
     const deadline = performance.now() + 1;
-    const start = job.index;
-    const end = Math.min(limit, start + 192, this.colList.length);
-    while (job.index < end && job.added < job.load) {
-      const c = this.colList[job.index++];
-      let changed = false;
+    const cols = this.colList;
+    const dirty = this.refillDirty ??= new Set();
+    for (let i = 0; i < 192; i++) {
+      if (job.index >= limit) {
+        if (job.index < cols.length || !dirty.size) break;
+      }
+      // Подбираем и выемки, сделанные игроком и сеноедами во время разгрузки.
+      const index = job.index < cols.length ? job.index++ : dirty.values().next().value;
+      dirty.delete(index);
+      const c = cols[index];
+      const changed = c.cells.length < c.capacity;
+      if (changed) c.cells.length = 0;
       for (let id = c.firstId; id < c.firstId + c.capacity; id++) {
         const room = SPC - this.straws[id];
-        if (!room) continue;
-        job.deficit += room;
-        // Наполняем целые пучки, не размазывая груз по одной соломинке.
-        if (job.added >= Math.round(job.deficit * job.load / job.missing)) continue;
-        const n = Math.min(room, job.load - job.added);
-        if (!this.alive[id]) {
-          changed = true;
-          this.alive[id] = 1;
-          this.remaining++;
-        }
-        this.straws[id] += n;
-        this.strawsLeft += n;
-        if (this.slot[id] >= 0) this.writeMatrix(id);
-        job.added += n;
-        if (job.added === job.load) break;
-      }
-      if (changed) {
-        c.cells.length = 0;
-        for (let id = c.firstId; id < c.firstId + c.capacity; id++) {
-          if (!this.alive[id]) continue;
+        if (!changed && !room) continue;
+        this.straws[id] = SPC;
+        this.strawsLeft += room;
+        job.added += room;
+        if (changed) {
+          if (!this.alive[id]) { this.alive[id] = 1; this.remaining++; }
           this.falling.delete(id);
           this.y[id] = this.levelY(c.cells.length);
           this.vy[id] = 0;
           c.cells.push(id);
-          if (this.slot[id] >= 0) {
-            this.writeMatrix(id);
-            this.writeColor(id);
-          }
+          this.writeColor(id);
         }
+        this.writeMatrix(id);
+      }
+      if (changed) {
         c.settled = c.cells.length;
         this.updateAround(c);
         this.coreDirty = true;
       }
-      // Останавливаемся между колонками: любой кадр можно сохранить.
-      if ((job.index - start) % 8 === 0 && performance.now() >= deadline) break;
+      if (i % 8 === 7 && performance.now() >= deadline) break;
     }
+    return job.index === cols.length && !dirty.size;
   }
 
   removeChunk(id) {

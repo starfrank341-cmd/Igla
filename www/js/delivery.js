@@ -132,13 +132,18 @@ export class HayDelivery {
     this.reset();
   }
 
-  reset() {
+  reset(burned = false) {
+    this.burned = burned;
+    this.stack.refillDirty = null;
     this.time = null;
     this.job = null;
     if (this.truck) this.truck.group.visible = false;
   }
 
-  get left() { return Math.max(0, this.stack.deliveryEvery - this.stack.harvested); }
+  get left() {
+    const half = this.stack.total * STACK.straws / 2;
+    return Math.max(0, this.stack.strawsLeft - Math.ceil(half) + 1);
+  }
 
   // Ищем свободный подъезд к стогу со стороны игрока.
   route() {
@@ -165,7 +170,7 @@ export class HayDelivery {
     const s = this.stack;
     if (s.fire) { this.reset(); return; }
     if (this.time === null) {
-      if (this.left) return;
+      if (this.burned || (!this.job && this.left)) return;
       if (!this.truck) {
         this.truck = makeTruck();
         this.scene.add(this.truck.group);
@@ -212,24 +217,19 @@ export class HayDelivery {
       stream.instanceMatrix.needsUpdate = true;
     }
     if (prev < 8 && t >= 8) {
-      const capacity = s.total * STACK.straws;
-      const missing = capacity - s.strawsLeft;
-      // При почти пустом стоге оставляем запас на поджог.
-      const load = Math.min(missing, Math.round(Math.max(capacity * 0.08, capacity * 0.20 - s.strawsLeft)));
-      this.job = { missing, load, index: 0, deficit: 0, added: 0 };
+      this.job = { index: 0, added: 0 };
       this.needles.markDepths();
     }
     if (this.job) {
       const job = this.job;
       const limit = Math.ceil(s.colList.length * clamp((t - 8) / 2));
-      s.refillStep(job, limit);
-      if (job.index < s.colList.length && job.added < job.load) {
+      if (!s.refillStep(job, limit)) {
         this.time = Math.min(t, 10);
         return;
       }
       this.job = null;
       this.needles.pushOutward();
-      s.harvested = Math.max(0, s.harvested - s.deliveryEvery);
+      s.refillDirty = null;
       s.coreT = 0;
       this.onUnload?.(job.added);
     }

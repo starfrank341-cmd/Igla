@@ -19,7 +19,10 @@ fs.mkdirSync(out, { recursive: true });
       const { state } = await import('/js/state.js');
       const { stack: s, needles, delivery, player } = __game;
       const check = (v, msg) => { if (!v) throw Error(msg); };
-      const total = s.strawsLeft, every = s.deliveryEvery;
+      const total = s.strawsLeft, every = total / 2 + 1;
+      const { UPGRADES } = await import('/js/config.js');
+      check(UPGRADES.basket.value(0) === 40 && UPGRADES.basket.value(30) === 4840, 'capacity');
+      check(Math.abs(UPGRADES.shovel.value(12) - 1.8) < 1e-6, 'fork radius');
       needles.clear();
       const deep = needles.add(0, 50, s.colAt(0, 0).cells[0]);
       const near = needles.add(0, 65, s.colAt(3, 0).cells.at(-2));
@@ -27,18 +30,26 @@ fs.mkdirSync(out, { recursive: true });
       const found = needles.add(0, 70, s.colAt(6, 0).cells[2]);
       needles.expose(found);
       const target = found.to.clone();
-      function harvest(n) {
+      function halfStack() {
+        const data = s.snapshot().split('');
+        let left = total / 2;
         for (const c of s.colList) {
-          while (n > 0 && c.cells.length) n -= s.take(c.cells.at(-1), n);
-          if (!n) break;
+          if (c.iz === 0) continue;
+          for (const id of c.cells) {
+            if (!left) break;
+            data[id] = '0';
+            left -= 10;
+          }
         }
+        s.generate(s.seed, data.join(''));
       }
-      harvest(every - 1);
+      halfStack();
       delivery.update(1);
-      check(delivery.time === null && delivery.left === 1, 'early delivery');
-      harvest(8);
+      check(s.strawsLeft === total/2 && delivery.time === null && delivery.left === 1, 'exactly half');
+      s.take(s.colAt(0, 25).cells.at(-1), 1);
       delivery.update(6.99);
-      check(delivery.time !== null && s.strawsLeft === total - every - 7, 'approach');
+      check(delivery.time !== null && s.strawsLeft === total - every, 'below half');
+      s.take(s.colAt(0, 25).cells.at(-1), 7);
       const scene = new T.Scene();
       const truck = delivery.truck.group;
       const parent = truck.parent;
@@ -76,50 +87,44 @@ fs.mkdirSync(out, { recursive: true });
         }
         check(!delivery.job, 'delivery stalled');
       }
+      s.take(s.colList[0].cells[0], 5);
       finish();
       __game.save();
       const added = s.strawsLeft - (total - every - 7);
-      check(added === Math.round(total * 0.08) && s.harvested === 7, 'load and overflow');
+      check(s.strawsLeft === total && s.remaining === s.total, 'full even when harvesting during unloading');
       check(deep.state === 'hidden' && Math.hypot(deep.pos.x, deep.pos.z) > 1, 'outward');
-      check(edge.state === 'flying' && edge.to.length() <= 20.46, 'clear of buildings');
-      check(near.state === 'flying' && target.equals(found.to), 'surface and existing find');
-      check(state.stack.harvested === 7 && state.stack.data === s.snapshot(), 'save');
+      check(edge.state === 'hidden' && edge.chunk === s.colAt(39, 0).cells[0], 'edge stays inside');
+      check(near.state === 'hidden' && s.slot[near.chunk] < 0 && target.equals(found.to), 'surface and existing find');
       const pos = deep.pos.clone();
-      const snapshot = s.snapshot();
       delivery.update(12);
-      check(!truck.visible && s.snapshot() === snapshot, 'single discharge');
+      check(!truck.visible && s.snapshot() === state.stack.data, 'single discharge');
       s.generate(state.stack.seed, state.stack.data);
-      s.harvested = state.stack.harvested;
       needles.restore(state.stack.needles);
-      check(needles.list[0].pos.equals(pos) && needles.hiddenCount() === 1, 'restore');
-      for (let i = 0; i < 16 && needles.hiddenCount(); i++) {
-        harvest(delivery.left);
-        delivery.update(8.5);
-        if (!i) {
-          __game.save();
-          check(state.stack.delivery.added > 0 && state.stack.delivery.added < added, 'partial load');
-          delivery.reset();
-          s.generate(state.stack.seed, state.stack.data);
-          s.harvested = state.stack.harvested;
-          needles.restore(state.stack.needles);
-          delivery.job = { ...state.stack.delivery };
-        }
-        const expected = s.strawsLeft - delivery.job.added + delivery.job.load;
-        finish();
-        check(s.strawsLeft === expected && s.harvested === 0, 'exact load after resume');
-        delivery.update(12);
-        check(s.remaining === s.alive.reduce((a,b) => a+b, 0), 'count');
-        check(s.strawsLeft === s.straws.reduce((a,b) => a+b, 0), 'straw count');
-      }
-      check(needles.hiddenCount() === 0 && s.strawsLeft > total / 2, 'reachable endgame');
-      harvest(delivery.left);
+      check(needles.list[0].pos.equals(pos) && needles.hiddenCount() === 3, 'restore');
+      halfStack();
+      s.take(s.colAt(0, 25).cells.at(-1), 1);
+      delivery.update(8.5);
+      for (let frame = 0; frame < 500 && s.strawsLeft < total * 0.6; frame++) delivery.update(0.03);
+      __game.save();
+      check(state.stack.delivery.full && state.stack.delivery.added < added, 'partial load');
+      delivery.reset();
+      s.generate(state.stack.seed, state.stack.data);
+      needles.restore(state.stack.needles);
+      delivery.job = { index: 0, added: state.stack.delivery.added };
+      finish();
+      check(s.strawsLeft === total && s.straws.every(n => n === 10), 'exact load after resume');
+      delivery.update(12);
+      check(s.remaining === s.alive.reduce((a,b) => a+b, 0), 'count');
+      check(needles.hiddenCount() === 3, 'no exposed needles');
+      halfStack();
+      s.take(s.colAt(0, 25).cells.at(-1), 1);
       delivery.update(5);
       s.ignite(player.pos);
       const before = s.strawsLeft;
       delivery.update(10);
       check(!truck.visible && s.strawsLeft === before, 'fire cancels delivery');
       __game.newStack();
-      check(!s.harvested && s.strawsLeft === total, 'new stack');
+      check(delivery.left === every && s.strawsLeft === total, 'new stack');
       times.sort((a,b) => a-b);
       return { shot, loaded, driving, unloading, every, added, before,
         frames: times.length, slow, p95ms: times[Math.floor(times.length * 0.95)], maxMs: times.at(-1) };
@@ -130,7 +135,7 @@ fs.mkdirSync(out, { recursive: true });
     delete result.shot;
     await page.addInitScript(() => {
       const old = JSON.parse(localStorage.getItem('igla_save_v3'));
-      delete old.stack.harvested;
+      delete old.stack.delivery;
       old.stack.data = '0'.repeat(old.stack.data.length);
       old.stack.needles = [];
       old.meltedThisStack = old.stackNeedles;
@@ -143,7 +148,7 @@ fs.mkdirSync(out, { recursive: true });
       const { state } = await import('/js/state.js');
       __game.delivery.update(11);
       for (let i = 0; i < 1000 && __game.delivery.job; i++) __game.delivery.update(1/30);
-      return state.hasLighter && __game.stack.strawsLeft > 0;
+      return state.hasLighter && __game.stack.strawsLeft === __game.stack.total * 10;
     });
     assert.ok(recovered, 'empty legacy stack');
     assert.deepEqual(errors, []);
