@@ -44,7 +44,7 @@ function canvasTex(size, draw, repeat = false) {
 }
 
 // слить меши-заготовки в одну геометрию с цветами вершин
-function merge(parts) {
+export function merge(parts) {
   const pos = [], nrm = [], col = [];
   for (const { geo, color, m } of parts) {
     const g = (geo.index ? geo.toNonIndexed() : geo.clone());
@@ -59,7 +59,7 @@ function merge(parts) {
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return out;
 }
-const M = (x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) =>
+export const M = (x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) =>
   new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
 
 // ---------- расчистка под постройками ----------
@@ -105,7 +105,22 @@ function instanced(geo, mat, list, scene, colorFn, clearR) {
   return mesh;
 }
 
+// Перекрашиваем зелёные вершины только при смене сезона, оставляя стволы прежними.
+export function tintLeaves(geo, season) {
+  const c = geo.attributes.color;
+  const original = geo.userData.original ??= c.array.slice();
+  const tint = new THREE.Color([0x9bd944,0x569628,0xf57d21,0xc3d8e5][season]);
+  for (let i = 0; i < c.count; i++) {
+    const green = original[i*3+1];
+    if (green <= original[i*3]) continue;
+    const k = 0.52 + green * 1.5;
+    c.setXYZ(i, tint.r*k, tint.g*k, tint.b*k);
+  }
+  c.needsUpdate = true;
+}
+
 export function addEnvironment(scene) {
+  const foliage = [];
   const lambert = c => new THREE.MeshLambertMaterial({ color: c });
   const vcol = new THREE.MeshLambertMaterial({ vertexColors: true });
   const flat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
@@ -152,6 +167,7 @@ export function addEnvironment(scene) {
     for (let i = 0; i < 46; i++) { const [x, z] = ring(76, 125); list.push({ x, z, s: rnd(0.8, 1.4), ry: rnd(0, 6) }); }
     // рощица внутри забора
     for (let g = 0; g < 3; g++) { const [cx, cz] = ring(58, 66); for (let i = 0; i < 3; i++) list.push({ x: cx + rnd(-4, 4), z: cz + rnd(-4, 4), s: rnd(0.8, 1.1), ry: rnd(0, 6) }); }
+    foliage.push(oak);
     instanced(oak, flat, list, scene, () => _c.setHSL(rnd(0.22, 0.3), rnd(0.4, 0.6), rnd(0.8, 1.05)), 0.45);
     for (const t of list) blobs.push({ x: t.x, z: t.z, s: 5 * t.s, cr: 0.45 * t.s });
 
@@ -168,6 +184,7 @@ export function addEnvironment(scene) {
     const bl = [];
     for (let i = 0; i < 30; i++) { const [x, z] = ring(78, 118); bl.push({ x, z, s: rnd(0.8, 1.2), ry: rnd(0, 6) }); }
     instanced(trunkG, new THREE.MeshLambertMaterial({ map: birchTex }), bl, scene);
+    foliage.push(crownG);
     instanced(crownG, flat, bl, scene);
     for (const t of bl) blobs.push({ x: t.x, z: t.z, s: 3.2 * t.s });
   }
@@ -314,6 +331,10 @@ export function addEnvironment(scene) {
   const dayMount = new THREE.Color(0x8fa9c4), nightMount = new THREE.Color(0x1a2438);
   return {
     flowers,
+    setSeason(i) {
+      for (const geo of foliage) tintLeaves(geo, i);
+      flowers.visible = i < 2;
+    },
     update(time, night, dt) {
       blades.rotation.z -= dt * 0.6;
       pond.userData.water.color.setHSL(0.57, 0.5, 0.42 + Math.sin(time * 0.7) * 0.02 - night * 0.25);

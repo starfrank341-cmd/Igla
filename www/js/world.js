@@ -58,6 +58,12 @@ export function createWorld(canvas, qualityKey = 'high') {
   groundGeo.rotateX(-Math.PI / 2);
   const groundTex = grassTexture();
   groundTex.repeat.set(90, 90);
+  const snowTex = canvasTex(128, (g, s) => {
+    g.fillStyle = '#e0edff'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#b6d2f3';
+    for (let i = 0; i < 600; i++) g.fillRect(Math.random()*s, Math.random()*s, 2, 1);
+  });
+  snowTex.repeat.copy(groundTex.repeat);
   const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ map: groundTex, color: 0xb8d890 }));
   ground.receiveShadow = true;
   scene.add(ground);
@@ -83,6 +89,15 @@ export function createWorld(canvas, qualityKey = 'high') {
 
   const world = {
     renderer, scene, camera, sun, quality: qualityKey,
+    setSeason(i) {
+      if (i === this.season) return;
+      this.season = i;
+      ground.material.map = i === 3 ? snowTex : groundTex;
+      ground.material.color.setHex([0xd4ffa5,0xb8d890,0xffb169,0xffffff][i]);
+      grass.visible = i !== 3;
+      grass.material.color.setHex(i === 2 ? 0xff9430 : 0xffffff);
+      env.setSeason(i);
+    },
     setShadows() { /* теневые карты отключены */ },
     // убрать траву/цветы/кусты/камни с клеток, занятых постройками: occ(ix, iz) → true, если клетка занята
     clearUnder(occ) { clearGround(occ); },

@@ -1,4 +1,5 @@
 // Постройки на сетке 1×1 м: конвейеры, скупки, гаражи сеноедов, котёл, сканер.
+import { Decor, HEIGHTS } from './decor.js';
 import { Farm, frameGeometry as bedFrameGeometry, soilGeometry as bedSoilGeometry } from './farm.js';
 import { Blueprint } from './blueprint.js';
 import { makeCoop, makeBarn, animateLivestock, tickProduction, LIVESTOCK } from './livestock.js';
@@ -254,6 +255,7 @@ export class Buildings {
   constructor(scene, stack) {
     this.scene = scene;
     this.stack = stack;
+    this.decor = new Decor(scene);
     this.grid = new Map();
     this.list = [];
     this.conveyors = [];
@@ -324,16 +326,19 @@ export class Buildings {
     const cx = x + (s - 1) / 2, cz = z + (s - 1) / 2;
     b.cx = cx; b.cz = cz;
     for (const [tx, tz] of this.footprint(type, x, z)) this.grid.set(key(tx, tz), b);
-    const boxH = { conveyor: 0.6, bed: 0.45, mill: 3.3, bakery: 2.0, dairy: 1.9 }[type] || 2.2;
+    const boxH = HEIGHTS[type] || { conveyor: 0.6, bed: 0.45, mill: 3.3, bakery: 2.0, dairy: 1.9 }[type] || 2.2;
     b.box = new THREE.Box3(new THREE.Vector3(x - 0.5, 0, z - 0.5), new THREE.Vector3(x + s - 0.5, boxH, z + s - 0.5));
     if (type === 'conveyor') {
       b.items = [];
       b.pending = extra.p || 0;
+      b.gold = extra.gold || 0;
       b.pendingGoods = (extra.g || []).map(([k, n]) => ({ k, n }));
       this.conveyors.push(b);
       this.rebuildConveyors();
     } else if (type === 'bed') {
       this.farm.add(b, extra.k);
+    } else if (HEIGHTS[type]) {
+      if (type === 'splitter') b.branch = extra.branch || 0;
     } else {
       if (LIVESTOCK[type]) { b.feed = extra.f || 0; b.prod = extra.q || 0; b.ts = extra.ts || Date.now(); b.acc = extra.a || 0; }
       if (RECIPES[type]) { b.inp = { ...(extra.i || {}) }; b.out = extra.q || 0; b.ts = extra.ts || Date.now(); b.acc = extra.a || 0; }
@@ -347,13 +352,15 @@ export class Buildings {
       this.scene.add(b.group);
       if (type === 'harvester') {
         b.store = extra.s || 0;
+        b.gold = extra.gold || 0;
         b.vehicle = this.makeVehicle(b);
         bakeStatic(b.vehicle.group, refsOf(b.vehicle, b.vehicle.group));
         this.docks.push(b);
       }
     }
     this.list.push(b);
-    if (type !== 'conveyor' && type !== 'bed') this.rebuildConveyors();
+    if (HEIGHTS[type]) this.decor.rebuild(type, this.list);
+    if (type !== 'conveyor' && type !== 'bed' && (!HEIGHTS[type] || type === 'splitter')) this.rebuildConveyors();
     this.onChange && this.onChange();
     return b;
   }
@@ -371,6 +378,9 @@ export class Buildings {
       this.rebuildConveyors();
     } else if (b.type === 'bed') {
       this.farm.remove(b);
+    } else if (HEIGHTS[b.type]) {
+      this.decor.rebuild(b.type, this.list);
+      if (b.type === 'splitter') this.rebuildConveyors();
     } else {
       this.scene.remove(b.group);
       if (b.vehicle) {
@@ -411,6 +421,7 @@ export class Buildings {
   // исходная модель для чертежа: та же, что строится (без «содержимого» — сена, животных, табличек, огня)
   ghostSource(type) {
     const dummy = new THREE.MeshBasicMaterial();
+    if (HEIGHTS[type]) return new THREE.Mesh(this.decor.batch(type).geometry.clone(), dummy);
     if (type === 'conveyor') {
       const g = new THREE.Group();
       for (const part of conveyorPieceParts()) { const m = new THREE.Mesh(part.geo, dummy); if (part.m) m.applyMatrix4(part.m); g.add(m); }
@@ -1062,7 +1073,7 @@ export class Buildings {
       sp.visible = false; sp.userData.t = i / 4;
       g.add(sp); smoke.push(sp);
     }
-    return { group: g, heap, rotor, wheels, smoke, headGlow, beacon, mode: 'idle', col: null, hay: 0, acc: 0, heading: 0, needle: null, smokeT: 0 };
+    return { group: g, heap, rotor, wheels, smoke, headGlow, beacon, mode: 'idle', col: null, hay: 0, gold: 0, acc: 0, heading: 0, needle: null, smokeT: 0 };
   }
 
   // ---------- логика ----------
@@ -1091,7 +1102,21 @@ export class Buildings {
 
   entryFree(c) { const last = c.items[c.items.length - 1]; return !last || last.p >= 0.5; }
 
-  dropOn(b, hay) { b.pending += hay; }
+  dropOn(b, hay, gold = 0) { b.pending += hay; b.gold += gold; }
+
+  // Два боковых выхода. Переключаем очередь только при успешной передаче.
+  splitOutput(b) {
+    for (let i = 0; i < 2; i++) {
+      const branch = (b.branch + i) % 2;
+      const dir = (b.dir + 1 + branch * 2) % 4;
+      const [dx,dz] = DIRS[dir];
+      const out = this.at(b.x + dx, b.z + dz);
+      if (out?.type !== 'conveyor' || out.dir !== dir || !this.entryFree(out)) continue;
+      b.branch = 1 - branch;
+      return out;
+    }
+    return null;
+  }
 
   update(dt, time) {
     this.beltTex.offset.x -= dt * this.speed;
@@ -1107,7 +1132,9 @@ export class Buildings {
       if (c.pending > 0 && this.entryFree(c)) {
         const h = Math.min(BUNDLE, c.pending);
         c.pending -= h;
-        c.items.push({ p: 0, hay: h, p0: 0, ox: 0, oz: 0 });
+        const gold = Math.min(h, c.gold);
+        c.gold -= gold;
+        c.items.push({ p: 0, hay: h, gold, p0: 0, ox: 0, oz: 0 });
       } else if (c.pendingGoods.length && this.entryFree(c)) {
         const gq = c.pendingGoods.shift();
         c.items.push({ p: 0, hay: 0, k: gq.k, n: gq.n, p0: 0, ox: 0, oz: 0 });
@@ -1120,7 +1147,8 @@ export class Buildings {
           it.p += step;
           if (it.p >= endP) {
             const [dx, dz] = DIRS[c.dir];
-            const next = this.at(c.x + dx, c.z + dz);
+            let next = this.at(c.x + dx, c.z + dz);
+            if (next?.type === 'splitter') next = this.splitOutput(next);
             if (next && next.type === 'conveyor' && next !== c && this.entryFree(next)) {
               c.items.shift(); i--;
               // плавный переход: запоминаем сдвиг между концом этой ленты и началом следующей
@@ -1145,7 +1173,7 @@ export class Buildings {
               c.items.shift(); i--;
               next.pulse = 1;
               if (it.k) this.onSellGoods && this.onSellGoods(it.k, it.n, next);
-              else this.onSell && this.onSell(it.hay, next);
+              else this.onSell && this.onSell(it.hay, next, it.gold);
               continue;
             }
             it.p = Math.min(it.p, 1);
@@ -1172,11 +1200,13 @@ export class Buildings {
         if (n >= MAX_ITEMS) continue;
         _s.setScalar(0.6 + 0.4 * it.hay / BUNDLE);
         _m.compose(_p, _q, _s);
+        this.items.setColorAt(n, it.gold ? _gc.setRGB(2.6, 1.6, 0.1) : _gc.setHex(0xffffff));
         this.items.setMatrixAt(n++, _m);
       }
     }
     this.items.count = n;
     this.items.instanceMatrix.needsUpdate = true;
+    if (this.items.instanceColor) this.items.instanceColor.needsUpdate = true;
     for (const [key, m] of Object.entries(this.goodsMesh)) {
       m.count = ng[key]; m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
@@ -1205,10 +1235,12 @@ export class Buildings {
       if (out && d.store > 0 && this.entryFree(out)) {
         const h = Math.min(BUNDLE, d.store);
         d.store -= h;
+        const gold = Math.min(h, d.gold);
+        d.gold -= gold;
         // тюк соскальзывает с жёлоба: начальный сдвиг — от гаража к точке входа на ленту
         itemPose(out, 0, _p);
         const sx = d.cx + (out.x - d.x) * 0.62, sz = d.cz + (out.z - d.z) * 0.62;
-        out.items.push({ p: 0, hay: h, p0: 0, ox: sx - _p.x, oz: sz - _p.z });
+        out.items.push({ p: 0, hay: h, gold, p0: 0, ox: sx - _p.x, oz: sz - _p.z });
       }
       this.updateVehicle(d, dt);
     }
@@ -1321,10 +1353,12 @@ export class Buildings {
             this.onNeedleCaught && this.onNeedleCaught(d, nd);
             break;
           }
-          const got = st.take(c.cells[0], Math.min(Math.floor(v.acc), Math.ceil(cap - v.hay)));
+          const id = c.cells[0];
+          const got = st.take(id, Math.min(Math.floor(v.acc), Math.ceil(cap - v.hay)));
           if (!got) break;
           v.acc -= got;
           v.hay += got;
+          if (st.gold[id]) v.gold += got;
         }
         if (v.mode === 'eat' && v.hay >= cap) { c.claimed = false; v.col = null; v.mode = 'return'; }
         break;
@@ -1342,7 +1376,11 @@ export class Buildings {
       case 'unload': {
         const storeCap = cap * 2;
         const k = Math.min(v.hay, storeCap - d.store, 60 * dt + 1);
-        if (k > 0) { v.hay -= k; d.store += k; }
+        if (k > 0) {
+          const gold = Math.min(k, v.gold);
+          v.gold -= gold; d.gold += gold;
+          v.hay -= k; d.store += k;
+        }
         if (v.hay <= 0.001) { v.hay = 0; v.mode = 'idle'; }
         break;
       }
@@ -1401,12 +1439,17 @@ export class Buildings {
     return this.list.map(b => {
       const o = { t: b.type, x: b.x, z: b.z, d: b.dir };
       if (b.type === 'conveyor') {
+        o.gold = b.gold + b.items.reduce((a,i) => a + (i.gold || 0), 0);
         o.p = b.pending + b.items.reduce((a, i) => a + (i.k ? 0 : i.hay), 0);
         const g = b.items.filter(i => i.k).map(i => [i.k, i.n]).concat(b.pendingGoods.map(i => [i.k, i.n]));
         if (g.length) o.g = g;
       }
       if (RECIPES[b.type]) { o.i = b.inp; o.q = b.out; o.ts = b.ts; o.a = +(b.acc || 0).toFixed(1); }
-      if (b.type === 'harvester') o.s = Math.round(b.store + b.vehicle.hay);
+      if (b.type === 'harvester') {
+        o.s = Math.round(b.store + b.vehicle.hay);
+        o.gold = Math.min(o.s, b.gold + b.vehicle.gold);
+      }
+      if (b.type === 'splitter') o.branch = b.branch;
       if (b.type === 'bed') { const k = this.farm.serialize(b); if (k) o.k = k; }
       if (LIVESTOCK[b.type]) { o.f = Math.round(b.feed); o.q = b.prod; o.ts = b.ts; o.a = +(b.acc || 0).toFixed(1); }   // не «t» — это тип постройки
       return o;

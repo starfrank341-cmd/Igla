@@ -9,6 +9,8 @@ function freshState() {
   return {
     v: GAME_VERSION,
     money: 150,
+    goldHay: 0,
+    season: 0, seasonTime: 0, wetness: 0, rush: 0,
     basket: 0,              // соломинок в корзине
     tool: 'hand',
     owned: { hand: true },  // купленные инструменты
@@ -78,14 +80,24 @@ export const runtime = { golden: false, luckBuff: 0, rain: 0, luckyNext: false }
 export const perk = k => state.perks[k] || 0;
 
 // значение улучшения с учётом перков за пепел
+export function traitCount(key) {
+  let count = 0;
+  for (const n of state.carried) if (n.trait === key) count++;
+  return count;
+}
+export function saleValue(count, gold = 0) {
+  return (count + 9 * Math.min(count, gold)) * strawValue();
+}
 export const up = key => {
   const level = state.upgrades[key] || 0;
   if (key === 'basket') return UPGRADES.basket.value(level, perk('bigBasket'));
   const v = UPGRADES[key].value(level);
   switch (key) {
+    case 'grab': return (v + perk('strength') + 2 * traitCount('grip')) * (state.rush > 0 ? 2 : 1);
+    case 'shovel': return v + 0.1 * traitCount('reach');
     case 'hayPrice': return v * (1 + 0.1 * perk('goldHands'));
+    case 'harvRate': return v * (1 + 0.1 * perk('turbo')) * (1 - 0.35 * state.wetness);
     case 'harvSpeed': return v * (1 + 0.1 * perk('turbo')) * (1 - 0.3 * runtime.rain);
-    case 'harvRate': return v * (1 + 0.1 * perk('turbo'));
     default: return v;
   }
 };
@@ -97,7 +109,7 @@ export function needleScore(n) {
   return (n.r + 1) * 100 + n.q;
 }
 
-export function incomeMult() { return 1 + state.meltBonus; }
+export function incomeMult() { return 1 + state.meltBonus + 0.05 * perk('fortune') + 0.1 * traitCount('trade'); }
 export function strawValue() { return up('hayPrice') * incomeMult() * (runtime.golden ? 2 : 1); }
 export function meltBonusOf(n) { return RARITIES[n.r].melt * (0.5 + n.q / 100); }
 export function meltValueOf(n) { return Math.round(RARITIES[n.r].value * (0.5 + n.q / 100)); }

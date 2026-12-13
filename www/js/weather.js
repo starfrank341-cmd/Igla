@@ -48,25 +48,26 @@ export class Weather {
     scene.add(this.rainbowMesh);
   }
 
-  update(dt, cam, lightDir, night) {
+  update(dt, cam, lightDir, night, winter = false) {
     // смена состояний
     this.timer -= dt;
     if (this.timer <= 0) {
-      if (this.state === 'clear') { this.state = 'rain'; this.timer = rnd(90, 170); this.onToast && this.onToast('🌧️ Начался дождь — сеноеды работают медленнее', 'info'); }
-      else if (this.state === 'rain') { this.state = 'rainbow'; this.timer = rnd(50, 80); if (night < 0.5) this.onToast && this.onToast('🌈 Дождь закончился — смотри, радуга!', 'good'); }
+      if (this.state === 'clear') { this.state = 'rain'; this.timer = rnd(90, 170); this.onToast && this.onToast(winter ? '❄️ Пошёл снег' : '🌧️ Сено намокает. Сбор замедлится до высыхания.', 'info'); }
+      else if (this.state === 'rain') { this.state = 'rainbow'; this.timer = rnd(50, 80); if (!winter && night < 0.5) this.onToast && this.onToast('🌈 Дождь закончился — смотри, радуга!', 'good'); }
       else { this.state = 'clear'; this.timer = rnd(360, 720); }
     }
-    const want = this.state === 'rain' ? 1 : 0;
+    const want = this.state === 'rain' ? 1 : winter ? 0.45 : 0;
+    this.rain.material.color.setHex(winter ? 0xffffff : 0xaac4dd);
     this.k += (want - this.k) * Math.min(1, dt * 0.35);
     if (Math.abs(this.k - want) < 0.001) this.k = want;
-    runtime.rain = this.k;
-    this.onRainSound && this.onRainSound(this.k);
+    runtime.rain = winter ? 0 : this.k;
+    this.onRainSound && this.onRainSound(runtime.rain);
 
     // капли вокруг камеры
     this.rain.visible = this.k > 0.02;
     if (this.rain.visible) {
       this.rain.material.opacity = 0.55 * this.k;
-      const fall = 22 * dt, wind = 4 * dt;
+      const fall = (winter ? 2.6 : 22) * dt, wind = (winter ? 1 : 4) * dt;
       const n = Math.floor(N * this.k);
       for (let i = 0; i < N; i++) {
         let x = this.drops[i * 3], y = this.drops[i * 3 + 1], z = this.drops[i * 3 + 2];
@@ -78,14 +79,14 @@ export class Weather {
         if (i < n) {
           const wx = cam.x + x, wy = cam.y - 4 + y, wz = cam.z + z;
           this.pos[o] = wx; this.pos[o + 1] = wy; this.pos[o + 2] = wz;
-          this.pos[o + 3] = wx - 0.12; this.pos[o + 4] = wy + 0.7; this.pos[o + 5] = wz;
+          this.pos[o + 3] = wx - (winter ? 0.04 : 0.12); this.pos[o + 4] = wy + (winter ? 0.075 : 0.7); this.pos[o + 5] = wz;
         } else this.pos.fill(0, o, o + 6);
       }
       this.rain.geometry.attributes.position.needsUpdate = true;
     }
 
     // радуга — с противоположной солнцу стороны, только днём
-    const wantRb = this.state === 'rainbow' && night < 0.4 ? 1 : 0;
+    const wantRb = !winter && this.state === 'rainbow' && night < 0.4 ? 1 : 0;
     this.rainbow += (wantRb - this.rainbow) * Math.min(1, dt * 0.5);
     this.rainbowMesh.visible = this.rainbow > 0.01;
     if (this.rainbowMesh.visible) {

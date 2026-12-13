@@ -1,7 +1,7 @@
 // Точка входа: игровой цикл, взаимодействия, стройка, экономика.
 import * as THREE from '../vendor/three.module.min.js';
-import { RARITIES, TOOLS, BUILDINGS, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, PLAYER, DIRS, STACK, needlesForLevel, findsForLevel, STACK_MODS, PERKS, ashForStack, CROPS, CROP_ORDER } from './config.js';
-import { state, loadState, saveState, resetState, up, needleScore, strawValue, meltBonusOf, meltValueOf, runtime, perk, luckTotal, incomeMult } from './state.js';
+import { TRAITS, SEASONS, RARITIES, TOOLS, BUILDINGS, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, PLAYER, DIRS, STACK, needlesForLevel, findsForLevel, STACK_MODS, PERKS, ashForStack, CROPS, CROP_ORDER } from './config.js';
+import { state, loadState, saveState, resetState, up, needleScore, saleValue, meltBonusOf, meltValueOf, runtime, perk, luckTotal, incomeMult } from './state.js';
 import { Finds } from './finds.js';
 import { Quests } from './quests.js';
 import { Events } from './events.js';
@@ -102,7 +102,8 @@ const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const hits = [];
 
 let time = 0, saveT = 0, detBeepT = 0;
-const meltQueue = [];
+const meltQueue = state.melting || [];
+state.melting = meltQueue;
 let meltT = 0;
 
 const game = {
@@ -293,8 +294,9 @@ const game = {
     buildings.place(b.type, b.x, b.z, b.dir);
     sfx.build();
     if (b.type === 'conveyor') quests.track('build');
+    if (b.type === 'splitter') ui.tip('splitter', '🔀 Подведи ленту к боку без стрелки. От жёлтых стрелок проложи две ленты наружу.');
     if (LIVESTOCK[b.type]) ui.tip('feedAnimals', `${BUILDINGS[b.type].icon} Животных надо кормить соломой: нажми на постройку с полной корзиной или проведи к ней конвейер. Готовую продукцию забирай нажатием`);
-    if (b.type !== 'conveyor') this.buildCancel();
+    if (!['conveyor', 'road', 'fence', 'lantern', 'maple'].includes(b.type)) this.buildCancel();
     this.save();
   },
 
@@ -440,11 +442,13 @@ const game = {
   },
 
   save() {
+    state.melting = meltQueue;
     state.buildings = buildings.serialize();
     state.player = { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2) };
     state.look = { y: +controls.yaw.toFixed(3), p: +controls.pitch.toFixed(3) };
     state.stack = { seed: stack.seed, delivery: delivery.job && { full: true, added: delivery.job.added }, data: stack.snapshot(), needles: needles.snapshot() };
     state.findsLeft = finds.hiddenCount();
+    state.finds = finds.snapshot();
     saveState();
   },
 };
@@ -462,6 +466,8 @@ function addNeedle(n) {
   // «Мешок удачи» от торговца: ближайшая найденная игла — не хуже золотой
   if (runtime.luckyNext && n.r < 3) { n = { r: 3 + (Math.random() < 0.25 ? 1 : 0), q: Math.max(n.q, 60) }; runtime.luckyNext = false; }
   const rec = { id: state.nextNeedleId++, r: n.r, q: n.q, s: state.stackLevel };
+  // Свойство работает, пока игла у игрока. Каждая третья находка особая.
+  if (rec.id % 3 === 1 || n.r >= 3) rec.trait = Object.keys(TRAITS)[(rec.id + state.stackLevel + Math.floor(rec.id / 3)) % 3];
   const al = state.album[n.r] || (state.album[n.r] = { count: 0, best: 0 });
   const newInAlbum = al.count === 0;
   al.count++; al.best = Math.max(al.best, n.q);
@@ -480,7 +486,7 @@ function addNeedle(n) {
   } else if (prevBest) {
     cmp = needleScore(rec) > needleScore(prevBest) ? 'Лучше остальных при себе. ' : `Слабее лучшей при себе (${RARITIES[prevBest.r].name} ${prevBest.q}%). `;
   }
-  ui.toast(`<b style="color:${r.color}">${r.name} игла</b> · качество ${n.q}%${cmp ? `<br><small>${cmp}</small>` : ''}`, 'needle', r.color);
+  ui.toast(`<b style="color:${r.color}">${r.name} игла</b> · качество ${n.q}%${rec.trait ? ' · ' + TRAITS[rec.trait].desc : ''}${cmp ? `<br><small>${cmp}</small>` : ''}`, 'needle', r.color);
   ui.tip('cauldron', '🫕 Найденные иглы отнеси в котёл — метка на экране покажет дорогу');
   sfx.needle(n.r);
   vibrate(n.r >= 3 ? [60, 40, 120] : 50);
@@ -522,10 +528,10 @@ buildings.onNeedleCaught = (dock, n) => {
 };
 function stalledDock() { return buildings.docks.find(d => d.vehicle.mode === 'stalled' && d.vehicle.needle); }
 
-buildings.onSell = (hay, b) => sell(hay, tmpV.set(b.cx, 2.4, b.cz));
+buildings.onSell = (hay, b, gold) => sell(hay, tmpV.set(b.cx, 2.4, b.cz), gold);
 
-function sell(hay, worldPos) {
-  const money = hay * strawValue();
+function sell(hay, worldPos, gold = 0) {
+  const money = saleValue(hay, gold);
   quests.track('sell', hay);
   if (runtime.golden) quests.track('golden', hay);
   state.money += money;
@@ -563,6 +569,7 @@ finds.onCollect = f => {
   let extra = '';
   if (k.extra === 'chicken' && (state.chickens || 4) < 12) { state.chickens = (state.chickens || 4) + 1; animals.setChickenCount(state.chickens); extra = ' — из него вылупился цыплёнок! 🐣'; }
   if (k.extra === 'luck') { runtime.luckBuff = 180; extra = ' — на 3 минуты удача выше 🍀'; }
+  if (k.extra === 'rush') { state.rush += 90; extra = ' и двойной хват на 90 секунд!'; }
   if (k.extra === 'ash') { state.ash += 2; extra = ' и +2 пепла 🔥'; }
   ui.toast(`${k.icon} <b>${k.name}</b>: +$${fmt(money)}${extra}`, 'good');
   sfx.find();
@@ -577,7 +584,7 @@ animals.onCluck = d => sfx.cluck(d);
 animals.onCrowArrive = () => { sfx.caw(); if (!ui.tip('crow', '🐦 <b>Ворона летит за соломой!</b> Нажми на неё, чтобы прогнать', 'warn')) ui.toast('🐦 Ворона!', 'warn'); };
 animals.onCrowSteal = () => {
   const n = Math.min(state.basket, 3 + (Math.random() * 6 | 0));
-  state.basket -= n;
+  consumeHay(n);
   if (n) { sfx.caw(); ui.toast(`🐦 Ворона утащила ${n} соломинок!`, 'warn'); }
   return n;
 };
@@ -696,7 +703,7 @@ function interact(holding) {
     }
     if (ah.what === 'chicken') {
       sfx.cluck(1);
-      if (state.basket > 0) { state.basket--; quests.track('chicken'); }
+      if (state.basket > 0) { consumeHay(1); quests.track('chicken'); }
       else ui.tip('chicken', '🐔 Чтобы покормить курицу, нужна солома в корзине');
       ah.c.wait = 2; ah.c.peck = 0;
       return;
@@ -750,7 +757,7 @@ function updateAim(dt) {
     }
     else if (hay) {
       const lim = state.tool === 'lighter' || state.tool === 'magnet' ? 9 : PLAYER.reach;
-      st = player.dist3(ray.at(hay.t, tmpV)) <= lim ? 'hay' : 'far';
+      st = player.dist3(ray.at(hay.t, tmpV)) <= lim ? (stack.gold[hay.id] ? 'hay gold' : 'hay') : 'far';
     }
   } else st = 'build';
   if (st !== aimState) { aimState = st; crossEl.className = st; }
@@ -801,7 +808,11 @@ function updateWaypoint() {
   if (wpText.textContent !== txt) wpText.textContent = txt;
 }
 
+let lastGrab = -Infinity;
 function useToolOnHay(id, point) {
+  // Частые ручные нажатия тоже учитывают влажность. Магнит и зажигалка работают сразу.
+  if (state.tool !== 'magnet' && state.tool !== 'lighter' &&
+      performance.now() - lastGrab < 220 * state.wetness) return;
   switch (state.tool) {
     case 'lighter': {
       if (!state.hasLighter) return;
@@ -843,13 +854,13 @@ function takeStraws(ids, point, perChunk) {
     ui.tip('basketFull', '🧺 Корзина полна! Неси солому на конвейер или в скупку — подсказка внизу покажет дорогу', 'warn');
     return;
   }
-  let left = free, total = 0;
+  let left = free, total = 0, gold = 0;
   const p = new THREE.Vector3();
   for (const id of ids) {
     if (left <= 0) break;
     stack.chunkPos(id, p);
     const got = stack.take(id, Math.min(perChunk, left));
-    if (got) { straws.spawn(p, Math.min(got, 4)); total += got; left -= got; }
+    if (got) { if (stack.gold[id]) gold += got; straws.spawn(p, Math.min(got, 4)); total += got; left -= got; }
   }
   // если хват больше, чем было в пучке — добираем из соседних
   if (ids.length === 1 && total < perChunk && left > 0) {
@@ -859,11 +870,14 @@ function takeStraws(ids, point, perChunk) {
       if (need <= 0) break;
       stack.chunkPos(id, p);
       const got = stack.take(id, need);
-      if (got) { straws.spawn(p, Math.min(got, 3)); total += got; left -= got; }
+      if (got) { if (stack.gold[id]) gold += got; straws.spawn(p, Math.min(got, 3)); total += got; left -= got; }
     }
   }
   if (total) {
+    lastGrab = performance.now();
     state.basket += total;
+    state.goldHay += gold;
+    if (gold) ui.tip('goldHay', '✨ Золотое сено продаётся в 10 раз дороже! Отнеси в скупку или положи на конвейер.');
     quests.track('straws', total);
     player.grab();
     vm.grab();
@@ -872,20 +886,25 @@ function takeStraws(ids, point, perChunk) {
   }
 }
 
+function consumeHay(n) {
+  state.basket -= n;
+  state.goldHay = Math.min(state.goldHay, state.basket);
+}
+
 function interactBuilding(b) {
   switch (b.type) {
     case 'conveyor':
       if (state.basket <= 0) { ui.tip('conveyorEmpty', 'Корзина пуста — набери соломы из стога и нажми на конвейер'); return; }
-      buildings.dropOn(b, state.basket);
+      buildings.dropOn(b, state.basket, state.goldHay);
 
-      state.basket = 0;
+      consumeHay(state.basket);
       sfx.scoop();
       return;
     case 'seller': {
       const crops = sellCrops(tmpV.set(b.cx, 2.4, b.cz));
       if (state.basket <= 0) { if (!crops) ui.tip('seller', '🏚️ Скупка: принеси солому или урожай, или проведи сюда конвейер'); return; }
-      sell(state.basket, tmpV.set(b.cx, 2.4, b.cz));
-      state.basket = 0;
+      sell(state.basket, tmpV.set(b.cx, 2.4, b.cz), state.goldHay);
+      consumeHay(state.basket);
       return;
     }
     case 'bed':
@@ -1065,7 +1084,7 @@ function tapLivestock(b) {
   const room = Math.floor(L.feedCap - b.feed);
   if (state.basket > 0 && room > 0) {
     const k = Math.min(state.basket, room);
-    state.basket -= k; b.feed += k;
+    consumeHay(k); b.feed += k;
     sfx.scoop();
     ui.float(`🌾 +${k}`, sx, sy + (did ? 34 : 0), '#e8c35a');
     did = true;
@@ -1115,6 +1134,7 @@ function aimBuild() {
     for (let d = 0; d < 4; d++) {
       const [dx, dz] = DIRS[d];
       const n = buildings.at(b.x - dx, b.z - dz);
+      if (n?.type === 'splitter' && (d + n.dir) % 2) { dir = d; break; }
       if (n && n.type === 'conveyor' && n.dir === d) { dir = d; break; }
     }
     // рядом скупка — ведём ленту в неё (если клетка не продолжение прямой линии)
@@ -1298,8 +1318,8 @@ if (hadSave && state.stack && state.stack.data && state.buildings) {
 } else {
   setupNewGame();
 }
-// находки в текущем стоге (их положение не сохраняется — раскладываем заново)
-if (hadSave) finds.spawn(state.findsLeft || 0, used => needles.pickHiddenChunk(used));
+// В старом сохранении известен только остаток находок.
+if (hadSave && !finds.list.length) finds.spawn(state.findsLeft || 0, used => needles.pickHiddenChunk(used), state.finds);
 animals.setChickenCount(state.chickens || 4);
 {
   const r = quests.checkDay();
@@ -1325,11 +1345,12 @@ function frame(ts = 0) {
   const rawDt = Math.min(clock.getDelta(), 0.1);
   adaptQuality(rawDt);
   const dt = rawDt * (state.admin.timeScale || 1);
+  state.rush = Math.max(0, state.rush - dt);
   time += dt;
 
   // параметры из улучшений
   const sprinting = (game.sprint || controls.shift) && player.moving;
-  player.speed = up('walk') * (game.sprint || controls.shift ? 1.7 : 1);
+  player.speed = up('walk') * (1 - 0.15 * state.wetness * Math.min(1, state.basket / up('basket'))) * (game.sprint || controls.shift ? 1.7 : 1);
   // при беге чуть расширяется обзор
   const fovBase = camera.aspect < 1 ? 80 : 68;
   const fovWant = fovBase + (sprinting ? 7 : 0);
@@ -1346,15 +1367,25 @@ function frame(ts = 0) {
   eyeY = wantEye < eyeY ? wantEye : eyeY + (wantEye - eyeY) * Math.min(1, rawDt * 14);
   focus.set(player.pos.x, eyeY, player.pos.z);
   controls.update(focus);
+  controls.repeatMs = Math.round(160 * (1 + 0.6 * state.wetness));
   if (ui.panel) controls.looks.clear();
   else controls.updateHold(ts);
   // смена дня и ночи: полный цикл — 12 минут (ночь короче за счёт быстрого хода в тёмное время)
   const nightK = world.night > 0.6 ? 1.6 : 1;
   state.dayTime = ((state.dayTime ?? 0.32) + dt * nightK * (state.admin.daySpeed || 1) / DAY_LENGTH) % 1;
+  state.seasonTime += dt * nightK * (state.admin.daySpeed || 1);
+  if (state.seasonTime >= DAY_LENGTH) {
+    state.seasonTime %= DAY_LENGTH;
+    state.season = (state.season + 1) % 4;
+    ui.toast(SEASONS[state.season], 'info');
+  }
+  world.setSeason(state.season);
   world.setTime(state.dayTime);
   buildings.night = world.night;
   vm.setDaylight(1 - world.night);
-  weather.update(dt, camera.position, world.lightDir || tmpV.set(0.5, 0.7, 0.3), world.night);
+  weather.update(dt, camera.position, world.lightDir || tmpV.set(0.5, 0.7, 0.3), world.night, state.season === 3);
+  state.wetness = THREE.MathUtils.clamp(state.wetness + (runtime.rain > 0.25 ? dt / 12 : -dt / 90), 0, 1);
+  stack.material.color.setRGB(1 - 0.33 * state.wetness, 1 - 0.38 * state.wetness, 1 - 0.2 * state.wetness);
   world.overcast = weather.k;
   world.update(time, player.pos);
   events.update(dt, time, stackMod().golden || 1, world.night);
@@ -1377,6 +1408,7 @@ function frame(ts = 0) {
   needles.update(dt, time, scanner ? state.upgrades.scanner : 0, scanner ? scanner.drone : null);
   delivery.update(dt);
   buildings.cauldronInfo = { melted: state.meltedThisStack, total: state.stackNeedles, melting: meltQueue.length > 0, ready: state.hasLighter };
+  buildings.decor.update(state.season, world.night);
   buildings.update(dt, time);
   farmTick(rawDt);
   if (groundDirty) { groundDirty = false; world.clearUnder((x, z) => !!buildings.at(x, z)); }

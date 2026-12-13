@@ -1,5 +1,5 @@
 // HTML-интерфейс поверх 3D: HUD, инструменты, стройка, магазин, иглы, админ-меню.
-import { RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, STACK, CROPS, CROP_ORDER } from './config.js';
+import { TRAITS, SEASONS, RARITIES, TOOLS, TOOL_ORDER, BUILDINGS, BUILD_ORDER, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, STACK, CROPS, CROP_ORDER } from './config.js';
 import { state, up, needleScore, incomeMult, meltBonusOf, meltValueOf, perk, runtime } from './state.js';
 import { PERKS, ACHIEVEMENTS, FINDS } from './config.js';
 import { QUALITY } from './world.js';
@@ -111,10 +111,13 @@ export class UI {
     this.setText('stackPct', (pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)) + '%');
     this.setText('multVal', `x${incomeMult().toFixed(2)}`);
     const mod = g.stackMod();
-    this.setText('lvl', `Стог №${state.stackLevel}${mod.name ? ' · ' + mod.name : ''}`);
-    this.setText('clock', g.weather.k > 0.5 ? g.world.clockText().replace(/^\S+/, '🌧️') : g.world.clockText());
+    this.setText('lvl', `${SEASONS[state.season]} · Стог №${state.stackLevel}${mod.name ? ' · ' + mod.name : ''}`);
+    this.setText('clock', runtime.rain > 0.5 ? g.world.clockText().replace(/^\S+/, '🌧️') : g.world.clockText());
     // таймеры событий
     const evs = [];
+    if (state.goldHay > 0) evs.push(`<span class="ev gold">✨ Золотое сено · ${state.goldHay}</span>`);
+    if (state.rush > 0) evs.push(`<span class="ev gold">🎁 Хват ×2 · ${g.events.fmtLeft(state.rush)}</span>`);
+    if (state.wetness > 0.01) evs.push(`<span class="ev">💧 Влажность · ${Math.round(state.wetness*100)}%</span>`);
     if (g.events.goldenActive) evs.push(`<span class="ev gold">✨ Золотой час · ${g.events.fmtLeft(g.events.goldenLeft)}</span>`);
     if (g.events.merchantHere) evs.push(`<span class="ev merch">🛒 Торговец · ${g.events.fmtLeft(g.events.merchantLeft)}</span>`);
     if (runtime.luckBuff > 0) evs.push(`<span class="ev luck">🍀 Удача · ${g.events.fmtLeft(runtime.luckBuff)}</span>`);
@@ -263,7 +266,7 @@ export class UI {
       h += `<div class="best-card">🔥 Пепел: <b>${state.ash}</b><br><small>Пепел даётся за сожжённые стоги, задания и достижения. Бонусы постоянные.</small></div>`;
       for (const [k, p] of Object.entries(PERKS)) {
         const l = perk(k), max = l >= p.max, cost = p.cost(l);
-        h += this.card({ icon: p.icon, name: `${p.name} <span class="lvl">ур. ${l}/${p.max}</span>`, desc: p.desc, btn: max ? 'МАКС' : `🔥 ${cost}`, action: `perk:${k}`, disabled: max || state.ash < cost });
+        h += this.card({ icon: p.icon, name: `${p.name} <span class="lvl">ур. ${l}/${Number.isFinite(p.max) ? p.max : '∞'}</span>`, desc: p.desc, btn: max ? 'МАКС' : `🔥 ${cost}`, action: `perk:${k}`, disabled: max || state.ash < cost });
       }
     } else if (this.shopTab === 'tools') {
       for (const id of TOOL_ORDER) {
@@ -390,6 +393,7 @@ export class UI {
       <div>Постоянный бонус от переплавки: <b>+${Math.round(state.meltBonus * 100)}%</b> к доходу</div>
       ${state.bestEver ? `<div>Лучшая найденная: <b style="color:${RARITIES[state.bestEver.r].color}">${RARITIES[state.bestEver.r].name} ${state.bestEver.q}%</b></div>` : ''}
     </div>`;
+    h += '<p class="cd2">Свойства игл складываются и действуют до передачи в котёл. После переплавки остаётся постоянный бонус к доходу.</p>';
     // альбом: все редкости, неоткрытые — силуэтом
     h += `<div class="album-title">📖 Альбом игл <small>${Object.keys(state.album).length}/6</small></div><div class="album">` + RARITIES.map(r => {
       const a = state.album[r.id];
@@ -406,7 +410,7 @@ export class UI {
         <span class="nq">${n.q}%</span>
         <span class="nb">${i === 0 ? '★ лучшая' : ''}</span>
         <span class="nv">+$${fmt(meltValueOf(n))} · +${(meltBonusOf(n) * 100).toFixed(1)}%</span>
-      </div>`;
+      </div>${n.trait ? `<div class="cd2">✨ ${TRAITS[n.trait].name} · ${TRAITS[n.trait].desc}</div>` : ''}`;
     });
     return h;
   }

@@ -2,6 +2,7 @@
 // Спрятаны в пучках как иглы; когда пучок разобран — выскакивают и лежат на сене.
 // Подбираются сами, если подойти близко (удобно в коротких сессиях).
 import * as THREE from '../vendor/three.module.min.js';
+import { bakeStatic } from './bake.js';
 import { FINDS } from './config.js';
 
 const _v = new THREE.Vector3();
@@ -34,7 +35,21 @@ export class Finds {
     const shell = new THREE.MeshLambertMaterial({ color: 0xfff6e8, emissive: 0x302820 });
     const gem = new THREE.MeshPhongMaterial({ color: 0x40e0ff, emissive: 0x104050, shininess: 120, specular: 0xffffff });
     // модели (маленькие, но заметные благодаря свечению)
+    const chest = new THREE.Group();
+    const wood = new THREE.MeshLambertMaterial({ color: 0x98451e });
+    const panel = (mat, x,y,z, w,h,d) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
+      m.position.set(x,y,z);
+      chest.add(m);
+    };
+    panel(wood,0,0,0,0.54,0.34,0.36);
+    panel(gold,0,0.06,0,0.56,0.034,0.38);
+    for (const x of [-0.19,0.19]) panel(brass,x,0,0,0.055,0.37,0.4);
+    panel(gold,0,0.03,0.21,0.1,0.13,0.05);
+    panel(gem,0,0.04,0.24,0.05,0.065,0.02);
+    bakeStatic(chest);
     this.models = {
+      chest: () => chest.clone(),
       coin: () => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.025, 16), gold); m.rotation.x = Math.PI / 2; return m; },
       egg: () => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), shell); m.scale.set(1, 1.3, 1); return m; },
       horseshoe: () => { const m = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 6, 14, Math.PI * 1.3), iron); m.rotation.z = -Math.PI * 0.15; return m; },
@@ -59,13 +74,20 @@ export class Finds {
   clear() { for (const f of this.list) this.group.remove(f.mesh); this.list.length = 0; }
 
   // спрятать count находок; pick — функция выбора скрытого пучка (берём у игл, чтобы не путаться)
-  spawn(count, pick) {
+  snapshot() {
+    return this.list.map(f => ({ kind: f.kind.id, chunk: f.chunk,
+      ground: f.state === 'hidden' ? null : f.from.toArray() }));
+  }
+
+  spawn(count, pick, saved = null) {
+    if (saved) count = saved.length;
     const used = new Set();
     for (let i = 0; i < count; i++) {
-      const id = pick(used);
+      const rec = saved?.[i];
+      const id = rec ? rec.chunk : pick(used);
       if (id < 0) break;
       used.add(id);
-      const kind = pickKind();
+      const kind = rec ? FINDS.find(k => k.id === rec.kind) : i === 0 ? FINDS.find(k => k.id === 'chest') : pickKind();
       const mesh = new THREE.Group();
       mesh.add(this.models[kind.id]());
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -73,7 +95,13 @@ export class Finds {
       mesh.add(sp);
       mesh.visible = false;
       this.group.add(mesh);
-      this.list.push({ kind, chunk: id, state: 'hidden', mesh, pos: new THREE.Vector3(), from: new THREE.Vector3(), t: 0, spin: Math.random() * 6 });
+      const from = new THREE.Vector3();
+      if (rec?.ground) {
+        from.fromArray(rec.ground);
+        mesh.position.copy(from);
+        mesh.visible = true;
+      }
+      this.list.push({ kind, chunk: id, state: rec?.ground ? 'ground' : 'hidden', mesh, pos: new THREE.Vector3(), from, t: 0, spin: Math.random() * 6 });
     }
   }
 

@@ -256,6 +256,12 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
   width: 22px; height: 22px; margin: -11px 0 0 -11px; background: rgba(255,255,255,.15); box-shadow: 0 0 0 1px rgba(0,0,0,.4);
 }
 #cross.hay { border-color: #ffe14d; }
+#cross.hay.gold { box-shadow: 0 0 8px #ffc928; }
+#cross.hay.gold::after {
+  content: '×10'; position: absolute; left: 50%; top: -25px; transform: translateX(-50%);
+  color: #ffe568; background: #362408db; border-radius: 6px; padding: 2px 6px;
+  font-size: 13px; font-weight: 900;
+}
 #cross.bld { border-color: #6ee26e; }
 #cross.needle { border-color: #ff6bf0; }
 #cross.far { border-color: rgba(255,90,90,.85); width: 12px; height: 12px; margin: -6px 0 0 -6px; }

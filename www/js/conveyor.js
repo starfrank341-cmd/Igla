@@ -10,7 +10,7 @@ import { DIRS } from './config.js';
 
 export const BELT_Y = 0.42;
 // во что лента может упираться открытым концом (принимает товар)
-const ACCEPTS = new Set(['conveyor', 'seller', 'coop', 'barn', 'mill', 'bakery', 'dairy']);
+const ACCEPTS = new Set(['conveyor', 'splitter', 'seller', 'coop', 'barn', 'mill', 'bakery', 'dairy']);
 const HW = 0.45; // от центра клетки до стенки
 
 function colorMerge(parts) {
@@ -179,7 +179,7 @@ export function classify(conveyors, at, isFeederDock) {
     const front = at(c.x + dx, c.z + dz);
     c.open = [false, false, false, false];
     c.shape = 'straight'; c.mirror = false;
-    if (feeds(back)) c.open[2] = true;
+    if (back?.type === 'splitter' || feeds(back)) c.open[2] = true;
     else if (feeds(ln) && !feeds(rn)) { c.shape = 'corner'; c.mirror = false; }  // вход слева → поворот направо… канон
     else if (feeds(rn) && !feeds(ln)) { c.shape = 'corner'; c.mirror = true; }
     // боковые входы (ответвления) и гаражи — проёмы

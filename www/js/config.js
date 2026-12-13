@@ -41,6 +41,11 @@ export const COOLDOWNS = { magnet: 15 };
 
 // Постройки (ставятся на сетку 1×1 м)
 export const BUILDINGS = {
+  splitter: { name: 'Разветвитель', icon: '🔀', price: 180, size: 1, rotate: true, desc: 'Направь ленту в разветвитель. От двух жёлтых стрелок поставь ленты наружу. Грузы идут по очереди на свободные линии.' },
+  road: { name: 'Мощёная дорога', icon: '🛤️', price: 10, size: 1, desc: 'Каменная плитка для дорожек между постройками.' },
+  fence: { name: 'Деревянный забор', icon: '🪵', price: 20, size: 1, rotate: true, desc: 'Белая изгородь с деревянными столбами.' },
+  lantern: { name: 'Садовый фонарь', icon: '🏮', price: 80, size: 1, desc: 'Загорается в сумерках и гаснет на рассвете.' },
+  maple: { name: 'Клён', icon: '🌳', price: 120, size: 1, desc: 'Листва меняет цвет вместе с сезоном.' },
   conveyor:  { name: 'Конвейер',   icon: '➡️', price: 15,   size: 1, rotate: true, desc: 'Везёт сено по направлению стрелки. Последний конвейер направь в скупку.' },
   harvester: { name: MACHINE_NAME, icon: '🚜', price: 1000, priceMult: 1.6, size: 1, desc: 'Гараж с машиной: она сама разгребает стог. Поставь конвейер вплотную к гаражу с любой стороны — он подключится сам. Без конвейера машина встанет.' },
   seller:    { name: 'Скупка',     icon: '🏚️', price: 400,  size: 2, desc: 'Покупает сено. Принимает с конвейера или из корзины (нажми на неё).' },
@@ -53,7 +58,7 @@ export const BUILDINGS = {
   dairy:     { name: 'Сыроварня',  icon: '🧀', price: 20000, size: 2, max: 2, desc: 'Варит сыр: 2 🥛 → 1 🧀 — самый дорогой товар фермы. Проведи ленту от коровника — молоко поедет само.' },
   cauldron:  { name: 'Котёл',      icon: '🫕', price: 2000, size: 1, max: 1, noDemolish: true, desc: 'Переплавляет иглы. Из всех игл стога выплавляется зажигалка.' },
 };
-export const BUILD_ORDER = ['conveyor', 'harvester', 'seller', 'scanner', 'bed', 'coop', 'barn', 'mill', 'bakery', 'dairy'];
+export const BUILD_ORDER = ['conveyor', 'splitter', 'harvester', 'seller', 'scanner', 'bed', 'coop', 'barn', 'mill', 'bakery', 'dairy', 'road', 'fence', 'lantern', 'maple'];
 
 // Ферма. time — секунд роста (полив: в 1.67 раза быстрее), yield — штук с грядки, price — цена штуки в скупке
 // (умножается на доход), unlock — сколько всего урожаев нужно собрать, чтобы открыть семена.
@@ -92,9 +97,15 @@ export function upgradeCost(key, lvl) {
 export const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
 
-// ---------- Находки в стоге (мгновенная награда) ----------
-// money — множитель от уровня стога; extra — особый эффект
+export const TRAITS = {
+  grip: { name: 'Хват', desc: '+2 к хвату' },
+  trade: { name: 'Торговля', desc: '+10% к доходу' },
+  reach: { name: 'Размах', desc: '+0,1 м к радиусу вил' },
+};
+export const SEASONS = ['🌱 Весна', '☀️ Лето', '🍂 Осень', '❄️ Зима'];
+// Находки в стоге. Награда зависит от уровня стога.
 export const FINDS = [
+  { id: 'chest', name: 'Сундук', icon: '🎁', weight: 5, money: [500, 1000], extra: 'rush' },
   { id: 'coin',      name: 'Монетка',     icon: '🪙', weight: 52, money: [25, 70] },
   { id: 'egg',       name: 'Яйцо',        icon: '🥚', weight: 18, money: [40, 90],   extra: 'chicken' },
   { id: 'horseshoe', name: 'Подкова',     icon: '🧲', weight: 15, money: [80, 160],  extra: 'luck' },
@@ -114,6 +125,8 @@ export const STACK_MODS = [
 
 // ---------- Престиж: пепел сожжённых стогов → постоянные бонусы ----------
 export const PERKS = {
+  fortune: { name: 'Процветание', icon: '💎', max: Infinity, cost: l => 5 + l * 2, desc: '+5% к доходу за уровень, без ограничения' },
+  strength: { name: 'Сила фермера', icon: '💪', max: Infinity, cost: l => 6 + l * 3, desc: '+1 к хвату за уровень, без ограничения' },
   goldHands: { name: 'Золотые руки',    icon: '✨', max: 10, cost: l => 3 + l * 2, desc: '+10% к цене соломы за уровень' },
   instinct:  { name: 'Чутьё на иглы',   icon: '🍀', max: 10, cost: l => 4 + l * 2, desc: '+2 к удаче за уровень (редкие иглы чаще)' },
   bigBasket: { name: 'Бездонная корзина', icon: '🧺', max: 10, cost: l => 2 + l * 2, desc: '+20% к вместимости корзины' },

@@ -306,6 +306,7 @@ export class Haystack {
     this.sc = new Float32Array(M * 3);
     this.rgb = new Float32Array(M * 3);
     this.straws = new Uint8Array(M);
+    this.gold = new Uint8Array(M);
     this.alive = new Uint8Array(M);
     this.col = new Int32Array(M);
     this.slot = new Int32Array(M).fill(-1);
@@ -397,6 +398,7 @@ export class Haystack {
   generate(seed, snapshot = null) {
     this.seed = seed;
     const rand = rng(seed);
+    const goldRand = rng(seed ^ 0x54a21);
     const { cell, radius: R } = STACK;
     const N = this.N;
     this.columns.fill(null);
@@ -426,6 +428,7 @@ export class Haystack {
           this.col[id] = this.colList.length - 1;
           let s = SPC;
           if (snapshot) { const ch = snapshot.charCodeAt(id); s = ch === 48 || isNaN(ch) ? 0 : Math.min(SPC, ch - 64); }
+          this.gold[id] = goldRand() < 0.012 ? 1 : 0;
           this.straws[id] = s;
           this.alive[id] = s > 0 ? 1 : 0;
           this.burn[id] = 0;
@@ -507,7 +510,8 @@ export class Haystack {
   writeColor(id) {
     const s = this.slot[id];
     if (s < 0) return;
-    _c.fromArray(this.rgb, id * 3);
+    if (this.gold[id]) _c.setRGB(3.8, 1.65, 0.04);
+    else _c.fromArray(this.rgb, id * 3);
     // дешёвое затенение: у земли пучки темнее
     const ao = 0.62 + 0.38 * Math.min(1, (this.y[id] + 0.3) / 3.5);
     _c.multiplyScalar(ao);

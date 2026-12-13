@@ -102,7 +102,7 @@ export class Controls {
     for (const p of this.looks.values()) {
       // Свайп до удержания — только обзор. После начала сбора можно менять прицел.
       if (!p.held && (p.moved || now - p.t < HOLD_MS)) continue;
-      if (!p.held || now - p.last >= REPEAT_MS) {
+      if (!p.held || now - p.last >= (this.repeatMs || REPEAT_MS)) {
         p.held = true;
         p.last = now;
         this.onHold?.();
