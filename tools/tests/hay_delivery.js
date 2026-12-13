@@ -21,7 +21,7 @@ fs.mkdirSync(out, { recursive: true });
       const check = (v, msg) => { if (!v) throw Error(msg); };
       const total = s.strawsLeft, every = total / 2 + 1;
       const { UPGRADES } = await import('/js/config.js');
-      check(UPGRADES.basket.value(0) === 40 && UPGRADES.basket.value(30) === 4840, 'capacity');
+      check(UPGRADES.basket.value(0) === 120 && UPGRADES.basket.value(30) === 14520, 'capacity');
       check(Math.abs(UPGRADES.shovel.value(12) - 1.8) < 1e-6, 'fork radius');
       needles.clear();
       const deep = needles.add(0, 50, s.colAt(0, 0).cells[0]);
@@ -34,7 +34,8 @@ fs.mkdirSync(out, { recursive: true });
         const data = s.snapshot().split('');
         let left = total / 2;
         for (const c of s.colList) {
-          if (c.iz === 0) continue;
+          // После первой доставки иглы смещаются и могут покинуть ряд iz=0.
+          if (c.iz === 0 || needles.list.some(n => n.state === 'hidden' && c.cells.includes(n.chunk))) continue;
           for (const id of c.cells) {
             if (!left) break;
             data[id] = '0';
