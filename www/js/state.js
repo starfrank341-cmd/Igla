@@ -43,7 +43,7 @@ function freshState() {
     findsLeft: 0,
     stack: null,
     settings: { sound: true, vibro: true, quality: 'high', sens: 1, fpsCap: 0 },
-    admin: { showNeedles: false, timeScale: 1, fps: false },
+    admin: { showNeedles: false, showChests: false, showFinds: false, showGold: false, lockSeason: false, timeScale: 1, fps: false },
   };
 }
 

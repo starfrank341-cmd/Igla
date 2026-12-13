@@ -450,6 +450,13 @@ export class UI {
         <button data-act="adm:newday">📅 Новый день</button>
       </div>
       <label class="row"><input type="checkbox" data-set="adm:showNeedles" ${a.showNeedles ? 'checked' : ''}> Видеть иглы сквозь сено</label>
+      <label class="row"><input type="checkbox" data-set="adm:showChests" ${a.showChests ? 'checked' : ''}> 🎁 Сундуки сквозь сено</label>
+      <label class="row"><input type="checkbox" data-set="adm:showFinds" ${a.showFinds ? 'checked' : ''}> Остальные находки 🪙 🥚 🧲 🗝️ 💍</label>
+      <label class="row"><input type="checkbox" data-set="adm:showGold" ${a.showGold ? 'checked' : ''}> Золотое сено ×10 (до 12 ближайших меток)</label>
+      <div class="row">Время года
+        ${SEASONS.map((name, i) => `<button class="chip ${state.season === i ? 'on' : ''}" data-act="adm:season:${i}">${name}</button>`).join('')}
+      </div>
+      <label class="row"><input type="checkbox" data-set="adm:lockSeason" ${a.lockSeason ? 'checked' : ''}> Закрепить сезон</label>
       <label class="row"><input type="checkbox" data-set="adm:fps" ${a.fps ? 'checked' : ''}> Показывать FPS</label>
       <div class="row">Время суток:
         <button class="chip" data-act="adm:time:0.27">🌅 Утро</button>

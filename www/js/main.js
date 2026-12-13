@@ -1,3 +1,4 @@
+import { AdminMarkers } from './adminMarkers.js';
 // Точка входа: игровой цикл, взаимодействия, стройка, экономика.
 import * as THREE from '../vendor/three.module.min.js';
 import { TRAITS, SEASONS, RARITIES, TOOLS, BUILDINGS, UPGRADES, upgradeCost, COOLDOWNS, MACHINE_NAME, PLAYER, DIRS, STACK, needlesForLevel, findsForLevel, STACK_MODS, PERKS, ashForStack, CROPS, CROP_ORDER } from './config.js';
@@ -78,6 +79,7 @@ const player = new Player(scene);
 buildings.viewer = player.pos;   // животных анимируем только рядом с игроком
 const delivery = new HayDelivery(scene, stack, needles, buildings, player);
 const finds = new Finds(scene, stack);
+const markers = STORE ? null : new AdminMarkers();
 const quests = new Quests();
 const events = new Events(scene);
 const weather = new Weather(scene);
@@ -401,6 +403,12 @@ const game = {
       }
       case 'cd': this.cooldowns = {}; break;
       case 'time': state.dayTime = +arg; world.setTime(state.dayTime); break;
+      case 'season':
+        if (!SEASONS[+arg]) return;
+        state.season = +arg;
+        state.seasonTime = 0;
+        world.setSeason(state.season);
+        break;
       case 'daySpeed': state.admin.daySpeed = +arg; break;
       case 'give': addNeedle({ r: +arg, q: rollQuality(luckNow()) }); break;
       case 'ash': state.ash += 10; break;
@@ -1373,7 +1381,7 @@ function frame(ts = 0) {
   // смена дня и ночи: полный цикл — 12 минут (ночь короче за счёт быстрого хода в тёмное время)
   const nightK = world.night > 0.6 ? 1.6 : 1;
   state.dayTime = ((state.dayTime ?? 0.32) + dt * nightK * (state.admin.daySpeed || 1) / DAY_LENGTH) % 1;
-  state.seasonTime += dt * nightK * (state.admin.daySpeed || 1);
+  if (STORE || !state.admin.lockSeason) state.seasonTime += dt * nightK * (state.admin.daySpeed || 1);
   if (state.seasonTime >= DAY_LENGTH) {
     state.seasonTime %= DAY_LENGTH;
     state.season = (state.season + 1) % 4;
@@ -1456,6 +1464,7 @@ function frame(ts = 0) {
   ui.refreshHud(time);
   renderer.clear();
   renderer.render(scene, camera);
+  markers?.update(camera, stack, finds, state.admin);
   renderer.clearDepth();
   renderer.render(vm.scene, vm.camera);
 

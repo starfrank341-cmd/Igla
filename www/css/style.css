@@ -641,3 +641,18 @@ button.wide.danger { background: #5a2418; border-color: #7a3424; }
 
 /* товары при себе — в левой колонке, переносятся на вторую строку (верхняя панель не переполняется) */
 #leftCol #cropsPill { font-size: 13px; padding: 4px 10px; white-space: normal; line-height: 1.55; max-width: 100%; letter-spacing: .3px; }
+
+.admin-marker {
+  position: fixed; top: 0; left: 0; pointer-events: none;
+  background: #251633dc; border: 1px solid #e6baff; border-radius: 50%;
+  font-size: 15px; line-height: 23px; width: 25px; text-align: center;
+}
+.admin-marker.gold {
+  color: #ffdf57; background: #392200cc; border-color: #ffce40; border-radius: 7px;
+  font: bold 11px/15px system-ui; width: 26px;
+}
+.admin-marker.chest {
+  z-index: 1; background: #45190a; border: 2px solid #ffe274;
+  box-shadow: 0 0 8px #ffad23; font-size: 19px; line-height: 28px; width: 32px;
+}
+.admin-markers { position: fixed; inset: 0; isolation: isolate; pointer-events: none; }
