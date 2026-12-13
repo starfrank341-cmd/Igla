@@ -9,6 +9,7 @@ import { Weather } from './weather.js';
 import { Animals } from './animals.js';
 import { createWorld, QUALITY } from './world.js';
 import { ViewModel } from './viewmodel.js';
+import { HayDelivery } from './delivery.js';
 import { Haystack } from './haystack.js';
 import { Needles, rollQuality } from './needles.js';
 import { Buildings } from './buildings.js';
@@ -75,6 +76,7 @@ buildings.onJam = (b, k) => {
 buildings.onAnimalSound = (b, d) => { if (b.type === 'coop') sfx.cluck(d); else sfx.moo(d, 0.92 + ((b.x * 7 + b.z * 3) % 5) * 0.04); };   // сколько кур/коров (улучшения «Куры», «Коровы»)
 const player = new Player(scene);
 buildings.viewer = player.pos;   // животных анимируем только рядом с игроком
+const delivery = new HayDelivery(scene, stack, needles, buildings, player);
 const finds = new Finds(scene, stack);
 const quests = new Quests();
 const events = new Events(scene);
@@ -104,7 +106,7 @@ const meltQueue = [];
 let meltT = 0;
 
 const game = {
-  stack, needles, buildings, player, camera, quests, events, weather, finds, animals,
+  stack, needles, buildings, player, camera, quests, events, weather, finds, animals, delivery,
   stackMod,
   claimQuest(i) {
     const q = quests.claim(i);
@@ -348,6 +350,7 @@ const game = {
   },
 
   newStack() {
+    delivery.reset();
     stack.generate((Math.random() * 1e9) | 0);
     needles.clear();
     finds.clear();
@@ -440,13 +443,19 @@ const game = {
     state.buildings = buildings.serialize();
     state.player = { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2) };
     state.look = { y: +controls.yaw.toFixed(3), p: +controls.pitch.toFixed(3) };
-    state.stack = { seed: stack.seed, data: stack.snapshot(), needles: needles.snapshot() };
+    state.stack = { seed: stack.seed, harvested: stack.harvested, delivery: delivery.job && { ...delivery.job }, data: stack.snapshot(), needles: needles.snapshot() };
     state.findsLeft = finds.hiddenCount();
     saveState();
   },
 };
 
 const ui = new UI(game);
+delivery.onApproach = () => ui.toast('🚚 К стогу едет грузовик с сеном!', 'info');
+delivery.onUnload = added => {
+  ui.toast('🚚 Привезли <b>+' + fmt(added) + '</b> соломы!' +
+    (needles.hiddenCount() ? ' Иглы сдвинулись к поверхности.' : ''), 'good');
+  saveT = 7; // сохраняем через секунду, не нагружая кадр разгрузки
+};
 
 // ---------- иглы ----------
 function addNeedle(n) {
@@ -484,7 +493,7 @@ function meltNeedle(n) {
   state.meltBonus += b;
   state.stats.melted++;
   if (n.s === state.stackLevel) state.meltedThisStack = Math.min(state.stackNeedles, state.meltedThisStack + 1);
-  if (state.meltedThisStack >= state.stackNeedles && !state.hasLighter && stack.remaining > 0 && !stack.fire) {
+  if (state.meltedThisStack >= state.stackNeedles && !state.hasLighter && !stack.fire) {
     state.hasLighter = true;
     state.tool = 'lighter';
     setTimeout(() => { ui.toast('🔥 Все иглы переплавлены — выплавлена ЗАЖИГАЛКА! Подожги стог.', 'good'); sfx.lighter(); vibrate([80, 50, 80, 50, 200]); }, 300);
@@ -532,6 +541,8 @@ function sell(hay, worldPos) {
 }
 
 stack.onBurnedOut = () => {
+  delivery.reset();
+  stack.harvested = 0;
   const reward = 2000 * state.stackLevel;
   const ash = ashForStack(state.stackLevel);
   state.money += reward;
@@ -1276,6 +1287,13 @@ function setupNewGame() {
 if (hadSave && state.stack && state.stack.data && state.buildings) {
   for (const b of state.buildings) buildings.place(b.t, b.x, b.z, b.d, b);
   stack.generate(state.stack.seed, state.stack.data);
+  // Старому сохранению засчитываем уже разобранное сено, максимум один рейс.
+  stack.harvested = state.stack.harvested ?? Math.min(stack.deliveryEvery, stack.total * STACK.straws - stack.strawsLeft);
+  if (!stack.remaining && state.stackNeedles > 0 && state.meltedThisStack >= state.stackNeedles) {
+    // В старой версии на пустом стоге зажигалку могли не выдать.
+    state.hasLighter = true;
+  }
+  if (state.stack.delivery) delivery.job = { ...state.stack.delivery };
   needles.restore(state.stack.needles);
   if (state.player) player.pos.set(state.player.x, state.player.y, state.player.z);
   if (state.look) { controls.yaw = state.look.y; controls.pitch = state.look.p; }
@@ -1359,6 +1377,7 @@ function frame(ts = 0) {
     scanner.drone.rotation.y += dt * 2;
   }
   needles.update(dt, time, scanner ? state.upgrades.scanner : 0, scanner ? scanner.drone : null);
+  delivery.update(dt);
   buildings.cauldronInfo = { melted: state.meltedThisStack, total: state.stackNeedles, melting: meltQueue.length > 0, ready: state.hasLighter };
   buildings.update(dt, time);
   farmTick(rawDt);

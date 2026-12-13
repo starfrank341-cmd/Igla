@@ -1,6 +1,6 @@
 // Иглы: спрятаны внутри пучков сена. Когда пучок разобран — игла выскакивает и лежит на сене.
 import * as THREE from '../vendor/three.module.min.js';
-import { RARITIES } from './config.js';
+import { RARITIES, STACK } from './config.js';
 
 const _proj = new THREE.Vector3();
 
@@ -151,6 +151,49 @@ export class Needles {
     for (const n of this.list) this.applyVisibility(n);
   }
 
+  // Считаем глубину ДО разгрузки, чтобы новый слой не закопал иглы обратно.
+  markDepths() {
+    const s = this.stack;
+    for (const n of this.list) {
+      if (n.state !== 'hidden') continue;
+      const c = s.colList[s.col[n.chunk]];
+      n.depth = c.cells.length - 1 - c.cells.indexOf(n.chunk);
+    }
+  }
+
+  pushOutward() {
+    const s = this.stack;
+    const used = new Set();
+    for (const n of this.list) {
+      if (n.state !== 'hidden' || n.depth == null) continue;
+      const depth = n.depth;
+      delete n.depth;
+      const c = s.colList[s.col[n.chunk]];
+      const angle = c.d ? Math.atan2(c.cz, c.cx) : n.spin;
+      const r = c.d + 1.5 + n.spin * 0.15;
+      const ix = Math.round(Math.cos(angle) * r / STACK.cell);
+      const iz = Math.round(Math.sin(angle) * r / STACK.cell);
+      const dest = s.colAt(ix, iz);
+      // С каждой поставкой уменьшаем глубину минимум на три слоя.
+      let level = dest ? Math.max(0, dest.cells.length - 1 - Math.max(0, depth - 3)) : 0;
+      while (dest && used.has(dest.cells[level])) level++;
+      const id = dest?.cells[level];
+      if (id === undefined) {
+        this.expose(n);
+        // На свободной полосе перед постройками иглу всегда можно подобрать.
+        n.to.set(ix * STACK.cell, 0, iz * STACK.cell).clampLength(0, STACK.radius + 0.45);
+      } else {
+        n.chunk = id;
+        s.chunkPos(id, n.pos);
+        n.mesh.position.copy(n.pos);
+        if (level === dest.cells.length - 1) {
+          this.expose(n);
+          n.to.copy(n.pos);
+        } else used.add(id);
+      }
+    }
+  }
+
   // игла выскакивает из сена
   expose(n) {
     if (n.state !== 'hidden') return;
@@ -279,7 +322,7 @@ export class Needles {
 
   snapshot() {
     return this.list.filter(n => n.state !== 'collecting').map(n => ({
-      r: n.r, q: n.q, c: n.chunk, s: n.state === 'hidden' ? 'h' : 'g',
+      r: n.r, q: n.q, c: n.chunk, depth: n.depth, s: n.state === 'hidden' ? 'h' : 'g',
       x: +n.to.x.toFixed(2), z: +n.to.z.toFixed(2),
     }));
   }
@@ -287,7 +330,7 @@ export class Needles {
   restore(arr) {
     this.clear();
     for (const d of arr || []) {
-      if (d.s === 'h' && d.c >= 0 && this.stack.alive[d.c]) this.add(d.r, d.q, d.c);
+      if (d.s === 'h' && d.c >= 0 && this.stack.alive[d.c]) this.add(d.r, d.q, d.c).depth = d.depth;
       else {
         const n = this.add(d.r, d.q, -1);
         n.state = 'ground';
