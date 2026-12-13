@@ -79,10 +79,11 @@ export const perk = k => state.perks[k] || 0;
 
 // значение улучшения с учётом перков за пепел
 export const up = key => {
-  const v = UPGRADES[key].value(state.upgrades[key] || 0);
+  const level = state.upgrades[key] || 0;
+  if (key === 'basket') return UPGRADES.basket.value(level, perk('bigBasket'));
+  const v = UPGRADES[key].value(level);
   switch (key) {
     case 'hayPrice': return v * (1 + 0.1 * perk('goldHands'));
-    case 'basket': return Math.round(v * (1 + 0.2 * perk('bigBasket')));
     case 'harvSpeed': return v * (1 + 0.1 * perk('turbo')) * (1 - 0.3 * runtime.rain);
     case 'harvRate': return v * (1 + 0.1 * perk('turbo'));
     default: return v;
