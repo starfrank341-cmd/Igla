@@ -235,18 +235,8 @@ export class Haystack {
     this.material = mat;
     this.mtx = new Float32Array(this.MAXVIS * 16);
     this.clr = new Float32Array(this.MAXVIS * 3);
-    const mkMesh = g => {
-      const m = new THREE.InstancedMesh(g, mat, this.MAXVIS);
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      m.setColorAt(0, _c.set(1, 1, 1));
-      m.instanceColor.setUsage(THREE.DynamicDrawUsage);
-      m.frustumCulled = false;
-      m.count = 0;
-      scene.add(m);
-      return m;
-    };
-    this.mesh = mkMesh(geo);
-    this.meshFar = mkMesh(hayClumpGeometry(STACK.chunkSize, Math.max(3, Math.round(blades / 3)), 0, true));
+    this.mesh = this.makeMesh(geo);
+    this.meshFar = this.makeMesh(hayClumpGeometry(STACK.chunkSize, Math.max(3, Math.round(blades / 3)), 0, true));
     this.blades = blades;
     this.lodDist = 24;          // дальше — упрощённые пучки
     this.shellDist = Infinity;  // дальше — только сплошная оболочка (сердцевина)
@@ -348,6 +338,38 @@ export class Haystack {
     this.onBurnedOut = null;
   }
 
+  makeMesh(geometry) {
+    const m = new THREE.InstancedMesh(geometry, this.material, this.MAXVIS);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.setColorAt(0, _c.set(1, 1, 1));
+    m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    m.frustumCulled = false;
+    m.count = 0;
+    this.scene.add(m);
+    return m;
+  }
+
+  // Глубокие выемки открывают больше стенок, чем у целого стога.
+  // Расширяем буферы только по необходимости. cull заново заполнит обе модели.
+  growVisibility() {
+    this.MAXVIS = Math.min(this.MAX, Math.ceil(this.MAXVIS * 1.5));
+    const grow = (array, stride) => {
+      const next = new array.constructor(this.MAXVIS * stride);
+      next.set(array);
+      return next;
+    };
+    this.vis = grow(this.vis, 1);
+    this.mtx = grow(this.mtx, 16);
+    this.clr = grow(this.clr, 3);
+    for (const key of ['mesh', 'meshFar']) {
+      const old = this[key];
+      this.scene.remove(old);
+      old.dispose();
+      this[key] = this.makeMesh(old.geometry);
+    }
+    this.cullDirty = true;
+  }
+
   heightFor(d) {
     const k = d / STACK.radius;
     return Math.max(1, Math.round(STACK.layers * (1 - k * k) * (0.85 + 0.15 * (1 - k))));
@@ -360,7 +382,8 @@ export class Haystack {
     return this.columns[(iz + this.N) * this.W + (ix + this.N)];
   }
 
-  colHeight(ix, iz) { const c = this.colAt(ix, iz); return c ? c.cells.length : 0; }
+  // Для отсечения соседей учитываем только осевшую часть колонки.
+  colHeight(ix, iz) { return this.colAt(ix, iz)?.settled ?? 0; }
 
   // высота поверхности стога в точке (для ходьбы игрока и машин)
   heightAt(x, z) {
@@ -419,6 +442,7 @@ export class Haystack {
     this.firePts.visible = false;
     this.remaining = 0; this.strawsLeft = 0;
     for (const c of this.colList) {
+      c.settled = c.cells.length;
       c.cells.forEach((cid, l) => { this.y[cid] = this.levelY(l); this.vy[cid] = 0; this.remaining++; this.strawsLeft += this.straws[cid]; });
     }
     for (const c of this.colList) this.updateColumnVis(c);
@@ -445,7 +469,7 @@ export class Haystack {
     const s = this.slot[id];
     if (v) {
       if (s >= 0) return;
-      if (this.visCount >= this.MAXVIS) return;
+      if (this.visCount >= this.MAXVIS) this.growVisibility();
       const ns = this.visCount++;
       this.vis[ns] = id; this.slot[id] = ns;
       this.writeMatrix(id); this.writeColor(id);
@@ -514,6 +538,7 @@ export class Haystack {
     const idx = c.cells.indexOf(id);
     if (idx >= 0) {
       c.cells.splice(idx, 1);
+      c.settled = Math.min(c.settled, idx);
       for (let l = idx; l < c.cells.length; l++) this.falling.add(c.cells[l]);
     }
     this.updateAround(c);
@@ -668,8 +693,6 @@ export class Haystack {
     const shellD = this.fire ? Infinity : this.shellDist;   // пока стог горит — только пучки (оболочка не горит)
     const shell2 = shellD * shellD;
     this.shellU.uShell.value = Math.min(1e5, shellD);
-    const cell = STACK.cell, lh = STACK.layerH, N = this.N, Wc = this.W, cols = this.columns;
-    const hgt = (ix, iz) => (ix < -N || ix > N || iz < -N || iz > N) ? 0 : (cols[(iz + N) * Wc + (ix + N)] ? cols[(iz + N) * Wc + (ix + N)].cells.length : 0);
     let na = 0, nb = 0, nt = 0;
     const cullOn = this.cullOn;
     for (let s = 0; s < this.visCount; s++) {
@@ -685,16 +708,17 @@ export class Haystack {
         if (out) continue;
         // обратная сторона: нормаль открытой стороны пучка — по соседним колонкам
         const c = this.colList[this.col[id]];
-        const l = Math.round((y - 0.25) / lh);
-        const top = l >= c.cells.length - 1 ? 1 : 0;
-        let nx = 0, nz = 0, ny = top;
-        if (hgt(c.ix + 1, c.iz) <= l) nx += 1;
-        if (hgt(c.ix - 1, c.iz) <= l) nx -= 1;
-        if (hgt(c.ix, c.iz + 1) <= l) nz += 1;
-        if (hgt(c.ix, c.iz - 1) <= l) nz -= 1;
-        if (!top && !nx && !nz) { nx = x; nz = z; }        // падающий/внутренний — нормаль от оси стога
-        const nl = Math.hypot(nx, ny, nz) || 1;
-        if ((nx * dx + ny * dy + nz * dz) / (nl * Math.sqrt(d2)) < -0.55) continue;
+        const l = Math.round((y - 0.25) / STACK.layerH);
+        // В яме пучок может иметь несколько открытых сторон. Сумма нормалей
+        // обнуляется на узких стенках, поэтому проверяем каждую сторону отдельно.
+        if (l < c.settled) {
+          const limit = -0.55 * Math.sqrt(d2);
+          if (!((l === c.cells.length - 1 && dy >= limit) ||
+                (dx >= limit && this.colHeight(c.ix + 1, c.iz) <= l) ||
+                (-dx >= limit && this.colHeight(c.ix - 1, c.iz) <= l) ||
+                (dz >= limit && this.colHeight(c.ix, c.iz + 1) <= l) ||
+                (-dz >= limit && this.colHeight(c.ix, c.iz - 1) <= l))) continue;
+        }
       }
       const o = s * 16, oc = s * 3;
       if (d2 > lod2) {
@@ -740,7 +764,10 @@ export class Haystack {
         }
         this.writeMatrix(id);
       }
-      for (const c of touched) this.updateColumnVis(c);
+      for (const c of touched) {
+        while (c.settled < c.cells.length && !this.falling.has(c.cells[c.settled])) c.settled++;
+        this.updateAround(c);
+      }
     }
     this.updateFire(dt, time);
     // сердцевина обновляется не чаще 4 раз в секунду

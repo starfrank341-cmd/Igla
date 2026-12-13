@@ -3,6 +3,7 @@
 // На ПК: WASD/стрелки, перетаскивание мышью — обзор, пробел — прыжок.
 import * as THREE from '../vendor/three.module.min.js';
 
+const HOLD_MS = 320, REPEAT_MS = 160;
 const _dir = new THREE.Vector3();
 
 export class Controls {
@@ -18,6 +19,7 @@ export class Controls {
     this.joyId = null; this.joyBase = { x: 0, y: 0 };
     this.looks = new Map();
     this.onTap = null;
+    this.onHold = null;
     this.onJump = null;
 
     dom.addEventListener('pointerdown', e => this.down(e));
@@ -32,7 +34,14 @@ export class Controls {
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.shift = true;
     });
     addEventListener('keyup', e => { this.keys.delete(e.code); if (e.code.startsWith('Shift')) this.shift = false; });
-    addEventListener('blur', () => this.keys.clear());
+    const reset = () => {
+      this.keys.clear();
+      this.shift = false;
+      this.looks.clear();
+      if (this.joyId !== null) this.up({ pointerId: this.joyId }, true);
+    };
+    addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) reset(); });
   }
 
   isJoyZone(x, y) { return x < innerWidth * 0.45 && y > innerHeight * 0.4; }
@@ -47,7 +56,8 @@ export class Controls {
       this.knobEl.style.transform = 'translate(-50%,-50%)';
       return;
     }
-    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, t: e.timeStamp || performance.now() });
+    if (e.button !== 0) return;
+    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: false, t: e.timeStamp || performance.now() });
   }
 
   pmove(e) {
@@ -63,12 +73,12 @@ export class Controls {
     const p = this.looks.get(e.pointerId);
     if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    // До начала свайпа измеряем отклонение от точки касания, не суммируя дрожание пальца.
+    if (!p.moved && Math.hypot(dx, dy) <= 8) return;
+    p.moved = true;
     p.x = e.clientX; p.y = e.clientY;
-    p.moved += Math.abs(dx) + Math.abs(dy);
-    if (p.moved > 8) {
-      this.yaw += dx * this.sens;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * this.sens, -1.45, 1.45);
-    }
+    this.yaw += dx * this.sens;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * this.sens, -1.45, 1.45);
   }
 
   up(e, cancel) {
@@ -82,8 +92,21 @@ export class Controls {
     if (!p) return;
     this.looks.delete(e.pointerId);
     // время берём из самих событий: при подтормаживании кадра тап не теряется
-    if (!cancel && p.moved <= 8 && (e.timeStamp || performance.now()) - p.t < 450 && e.target === this.dom) {
+    if (!cancel && !p.held && !p.moved && (e.timeStamp || performance.now()) - p.t < 450 && e.target === this.dom) {
       this.onTap && this.onTap(e.clientX, e.clientY);
+    }
+  }
+
+  // Один повтор за кадр максимум, даже при нескольких пальцах или просадке FPS.
+  updateHold(now) {
+    for (const p of this.looks.values()) {
+      if (p.moved || now - p.t < HOLD_MS) continue;
+      if (!p.held || now - p.last >= REPEAT_MS) {
+        p.held = true;
+        p.last = now;
+        this.onHold?.();
+      }
+      break;
     }
   }
 

@@ -636,18 +636,30 @@ function tooFar(d) {
 }
 
 // нажатие в любом месте экрана — действие в точке прицела
-controls.onTap = () => {
+controls.onTap = () => interact(false);
+controls.onHold = () => {
+  camera.updateMatrixWorld();
+  interact(true);
+};
+function interact(holding) {
+  if (ui.panel || glLost) return;
+  if (holding && (game.build || state.tool === 'lighter' || state.tool === 'magnet' || state.basket >= up('basket'))) return;
   sfx.unlock();
   const ray = aimRay();
   if (game.build) return tapBuild(ray);
 
   // животные и торговец — только если они ближе постройки/стога на линии прицела
   // (иначе курица за грядкой перехватывает нажатие)
-  const nearT = Math.min(buildings.raycast(ray)?.t ?? Infinity, stack.raycast(ray)?.t ?? Infinity);
+  const hay = stack.raycast(ray);
+  const bh = buildings.raycast(ray);
+  const hayT = hay ? hay.t : Infinity;
+  const nearT = Math.min(bh?.t ?? Infinity, hayT);
   let ah = animals.hit(ray);
   if (ah && ah.t > nearT + 0.3) ah = null;
   let mt = events.hit(ray);
   if (mt !== null && mt > nearT + 0.3) mt = null;
+  // Удержание не должно гладить животных, открывать меню или подбирать иглы.
+  if (holding && (mt !== null || (ah && ah.t < 12))) return;
   if (mt !== null && (!ah || mt < ah.t)) {
     if (mt > 7) return tooFar(mt);
     ui.open('merchant');
@@ -683,15 +695,14 @@ controls.onTap = () => {
 
   const n = needles.pickScreen(innerWidth / 2, innerHeight / 2, camera, innerWidth, innerHeight, 70);
   if (n) {
+    if (holding) return;
     const d = player.dist3(n.mesh.position);
     if (d <= 6) needles.collect(n, player.hand); else tooFar(d);
     return;
   }
 
-  const hay = stack.raycast(ray);
-  const bh = buildings.raycast(ray);
-  const hayT = hay ? hay.t : Infinity;
   if (bh && bh.t < hayT) {
+    if (holding) return;
     if (bh.v) { // нажали на саму машину
       const vp = bh.b.vehicle.group.position;
       const d = Math.hypot(vp.x - player.pos.x, vp.z - player.pos.z);
@@ -704,9 +715,9 @@ controls.onTap = () => {
     const point = ray.at(hay.t, new THREE.Vector3());
     const lim = state.tool === 'lighter' || state.tool === 'magnet' ? 9 : PLAYER.reach;
     const d = player.dist3(point);
-    if (d <= lim) useToolOnHay(hay.id, point); else tooFar(d);
+    if (d <= lim) useToolOnHay(hay.id, point); else if (!holding) tooFar(d);
   }
-};
+}
 
 // подсветка прицела: что под ним и можно ли дотянуться
 const crossEl = document.getElementById('cross');
@@ -847,6 +858,7 @@ function takeStraws(ids, point, perChunk) {
     player.grab();
     vm.grab();
     sfx.pick();
+    vibrate(18);
   }
 }
 
@@ -1281,7 +1293,7 @@ eyeY = player.pos.y + PLAYER.eye;
 game.applyQuality();
 game.applySens();
 if (!hadSave) {
-  setTimeout(() => ui.tip('hello', '👋 Джойстик — слева внизу, поворот камеры — свайп. Нажми на сено рядом, чтобы взять соломинку.'), 400);
+  setTimeout(() => ui.tip('hello', '👋 Джойстик — слева внизу, поворот камеры — свайп. Наведи прицел на сено и удерживай экран для сбора.'), 400);
   setTimeout(() => ui.tip('goal', '🪡 В стоге спрятаны иглы. Найди все, переплавь в котле 🫕 и сожги стог зажигалкой!'), 4500);
 }
 
@@ -1318,6 +1330,8 @@ function frame(ts = 0) {
   eyeY = wantEye < eyeY ? wantEye : eyeY + (wantEye - eyeY) * Math.min(1, rawDt * 14);
   focus.set(player.pos.x, eyeY, player.pos.z);
   controls.update(focus);
+  if (ui.panel) controls.looks.clear();
+  else controls.updateHold(ts);
   // смена дня и ночи: полный цикл — 12 минут (ночь короче за счёт быстрого хода в тёмное время)
   const nightK = world.night > 0.6 ? 1.6 : 1;
   state.dayTime = ((state.dayTime ?? 0.32) + dt * nightK * (state.admin.daySpeed || 1) / DAY_LENGTH) % 1;

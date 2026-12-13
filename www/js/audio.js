@@ -236,7 +236,11 @@ export const sfx = {
 };
 
 export function vibrate(ms) {
-  if (state.settings.vibro && navigator.vibrate) {
+  if (!state.settings.vibro) return;
+  const haptics = window.Capacitor?.Plugins?.Haptics;
+  if (haptics && typeof ms === 'number') {
+    haptics.vibrate({ duration: ms }).catch(() => navigator.vibrate?.(ms));
+  } else if (navigator.vibrate) {
     try { navigator.vibrate(ms); } catch (e) {}
   }
 }
