@@ -112,7 +112,30 @@ const { chromium, devices } = require('playwright');
       state.tool = 'hand';
       state.hasLighter = false;
       s.generate(42, snapshot);
-      controls.yaw = 0;
+      // Одна непрерывная цепочка касаний: стог → пустое поле → стог.
+      const eye = player.pos.clone().set(21.5, 1.62, 0);
+      player.pos.set(21.5, 0, 0);
+      controls.yaw = Math.PI;
+      controls.pitch = 0.1;
+      controls.update(eye);
+      touch('pointerdown');
+      const start = controls.looks.get(7).t;
+      controls.updateHold(start + 320);
+      check(state.basket === 1, 'hold starts on hay');
+      touch('pointermove', 100);
+      controls.update(eye);
+      controls.updateHold(start + 480);
+      controls.updateHold(start + 640);
+      check(state.basket === 1, 'hold pauses over empty field');
+      touch('pointermove', 500);
+      controls.update(eye);
+      controls.updateHold(start + 800);
+      check(state.basket === 2, 'hold resumes on return without lifting finger');
+      touch('pointerup');
+      controls.updateHold(start + 960);
+      check(state.basket === 2, 'release after aiming stops collection');
+      player.pos.set(0, 0, 0);
+      controls.yaw = controls.pitch = 0;
       window.nativePulses = [];
       window.Capacitor = { Plugins: { Haptics: {
         vibrate: async ({ duration }) => nativePulses.push(duration)

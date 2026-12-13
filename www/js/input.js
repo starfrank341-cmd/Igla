@@ -100,7 +100,8 @@ export class Controls {
   // Один повтор за кадр максимум, даже при нескольких пальцах или просадке FPS.
   updateHold(now) {
     for (const p of this.looks.values()) {
-      if (p.moved || now - p.t < HOLD_MS) continue;
+      // Свайп до удержания — только обзор. После начала сбора можно менять прицел.
+      if (!p.held && (p.moved || now - p.t < HOLD_MS)) continue;
       if (!p.held || now - p.last >= REPEAT_MS) {
         p.held = true;
         p.last = now;
