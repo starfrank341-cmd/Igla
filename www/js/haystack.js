@@ -266,6 +266,7 @@ export class Haystack {
     cg.rotateX(-Math.PI / 2);
     const uv = cg.attributes.uv;
     const cp = cg.attributes.position;
+    cg.setAttribute('shellY', new THREE.BufferAttribute(new Float32Array(cp.count), 1));
     for (let i = 0; i < cp.count; i++) uv.setXY(i, cp.getX(i) * 0.35, cp.getZ(i) * 0.35);
     // Она же — дальняя «оболочка»: дальше shellDist от камеры пучки не рисуются, а сердцевина в шейдере
     // плавно поднимается до уровня их макушек (так издалека стог — одна поверхность вместо тысяч пучков).
@@ -274,11 +275,11 @@ export class Haystack {
     this.shellU = { uShell: { value: 1e5 }, uShellK: { value: 1 } };
     coreMat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, this.shellU);
-      sh.vertexShader = 'uniform float uShell; uniform float uShellK; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-        if (transformed.y > 0.0) {
-          vec4 wpS = modelMatrix * vec4(transformed, 1.0);
+      sh.vertexShader = 'attribute float shellY; uniform float uShell; uniform float uShellK; varying vec3 vWP; varying vec3 vWN;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        if (shellY > 0.0) {
+          vec4 wpS = modelMatrix * vec4(transformed.x, shellY, transformed.z, 1.0);
           float kS = smoothstep(uShell - 5.0, uShell, distance(wpS.xyz, cameraPosition));
-          transformed.y += kS * 0.3 * uShellK;
+          transformed.y = mix(transformed.y, shellY + 0.3 * uShellK, kS);
         }
         vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vWN = objectNormal;`);
@@ -454,7 +455,8 @@ export class Haystack {
   updateColumnVis(c) {
     const n = c.cells.length;
     const hm = Math.min(this.colHeight(c.ix + 1, c.iz), this.colHeight(c.ix - 1, c.iz), this.colHeight(c.ix, c.iz + 1), this.colHeight(c.ix, c.iz - 1));
-    for (let l = 0; l < n; l++) this.setVisible(c.cells[l], l >= hm || l === n - 1 || this.falling.has(c.cells[l]));
+    c.firstVisible = Math.max(0, Math.min(hm, n - 1, c.settled));
+    for (let l = 0; l < n; l++) this.setVisible(c.cells[l], l >= c.firstVisible);
   }
 
   updateAround(c) {
@@ -489,13 +491,16 @@ export class Haystack {
   writeMatrix(id) {
     const s = this.slot[id];
     if (s < 0) return;
+    this.chunkMatrix(id).toArray(this.mtx, s * 16);
+    this.cullDirty = true;
+  }
+
+  chunkMatrix(id) {
     const f = 0.45 + 0.55 * (this.straws[id] / SPC);
     _p.set(this.x[id], this.y[id], this.z[id]);
     _q.fromArray(this.quat, id * 4);
     _s.fromArray(this.sc, id * 3).multiplyScalar(f);
-    _m.compose(_p, _q, _s);
-    _m.toArray(this.mtx, s * 16);
-    this.cullDirty = true;
+    return _m.compose(_p, _q, _s);
   }
 
   writeColor(id) {
@@ -519,8 +524,10 @@ export class Haystack {
     const t = Math.min(n, this.straws[id]);
     this.straws[id] -= t;
     this.strawsLeft -= t;
-    if (this.straws[id] === 0) this.removeChunk(id);
-    else this.writeMatrix(id);
+    if (this.straws[id] === 0) {
+      this.removeChunk(id);
+      this.coreT = 0; // после сбора обновляем срез уже в ближайшем кадре
+    } else this.writeMatrix(id);
     return t;
   }
 
@@ -638,7 +645,7 @@ export class Haystack {
   // высоты сердцевины: чуть ниже центра верхнего пучка каждой колонки
   updateCore() {
     const pos = this.core.geometry.attributes.position;
-    const uv = this.core.geometry.attributes.uv;
+    const { uv, shellY } = this.core.geometry.attributes;
     const cs = STACK.cell * 0.35;
     const N = this.N, W = this.W;
     for (let iz = -N; iz <= N; iz++) {
@@ -647,13 +654,18 @@ export class Haystack {
         const n = c ? c.cells.length : 0;
         // PlaneGeometry: строки идут от -z к +z после поворота
         const vi = (iz + N) * W + (ix + N);
-        const y = n ? this.levelY(n - 1) - 0.08 : -0.12;
+        // Дальняя оболочка повторяет силуэт. Вблизи отступаем на одну
+        // колонку внутрь, чтобы скос между вершиной и дном не закрыл стенку.
+        shellY.setX(vi, n ? this.levelY(n - 1) - 0.08 : -0.12);
+        const inner = n && Math.min(n, this.colHeight(ix - 1, iz), this.colHeight(ix + 1, iz),
+          this.colHeight(ix, iz - 1), this.colHeight(ix, iz + 1));
+        const y = inner ? this.levelY(inner - 1) - 0.12 : -0.12;
         pos.setY(vi, y);
         // UV зависит и от высоты — на крутых стенках текстура не растягивается
         uv.setXY(vi, (ix + iz * 0.5) * cs, (iz * 0.5 + y / STACK.cell) * cs);
       }
     }
-    pos.needsUpdate = true;
+    pos.needsUpdate = shellY.needsUpdate = true;
     uv.needsUpdate = true;
     this.core.geometry.computeVertexNormals();
   }
@@ -738,6 +750,32 @@ export class Haystack {
         }
       }
     }
+    // Под открытой поверхностью рисуем ещё один слой упрощённых пучков.
+    // Он заполняет щели, но не попадает в vis, луч прицела и область действия вил.
+    this.surfaceDrawn = na + nb;
+    const radius = 4;
+    const gx = Math.round(cx / STACK.cell), gz = Math.round(cz / STACK.cell);
+    const range = Math.ceil(radius / STACK.cell);
+    for (let iz = gz - range; iz <= gz + range; iz++) {
+      for (let ix = gx - range; ix <= gx + range; ix++) {
+        const c = this.colAt(ix, iz);
+        if (!c?.firstVisible) continue;
+        const horizontal = (c.cx - cx) ** 2 + (c.cz - cz) ** 2;
+        if (horizontal > radius * radius) continue;
+        const dy = Math.sqrt(radius * radius - horizontal);
+        const start = Math.min(c.firstVisible - 1,
+          this.colAt(ix + 1, iz)?.firstVisible ?? 0, this.colAt(ix - 1, iz)?.firstVisible ?? 0,
+          this.colAt(ix, iz + 1)?.firstVisible ?? 0, this.colAt(ix, iz - 1)?.firstVisible ?? 0);
+        const lo = Math.max(start, Math.ceil((cy - 0.25 - dy) / STACK.layerH));
+        const hi = Math.min(c.firstVisible - 1, Math.floor((cy - 0.25 + dy) / STACK.layerH));
+        for (let l = lo; l <= hi && nb < this.MAXVIS; l++) {
+          const id = c.cells[l];
+          this.chunkMatrix(id).toArray(B, nb * 16);
+          _c.fromArray(this.rgb, id * 3).multiplyScalar(0.7).toArray(BC, nb * 3);
+          nb++;
+        }
+      }
+    }
     this.mesh.count = na; this.meshFar.count = nb;
     this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor.needsUpdate = true;
     this.meshFar.instanceMatrix.needsUpdate = this.meshFar.instanceColor.needsUpdate = true;
@@ -767,6 +805,7 @@ export class Haystack {
       for (const c of touched) {
         while (c.settled < c.cells.length && !this.falling.has(c.cells[c.settled])) c.settled++;
         this.updateAround(c);
+        this.coreDirty = true;
       }
     }
     this.updateFire(dt, time);

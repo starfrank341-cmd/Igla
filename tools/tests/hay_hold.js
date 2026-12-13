@@ -62,7 +62,7 @@ const { chromium, devices } = require('playwright');
       s.cullOn = false;
       s.shellDist = Infinity;
       s.cull(camera, player.pos);
-      check(s.lastDrawn === s.visCount, 'draw count');
+      check(s.surfaceDrawn === s.visCount, 'draw count');
       s.cullOn = true;
       s.generate(42, snapshot);
       player.pos.set(0, 0, 0);
