@@ -78,8 +78,13 @@ const { chromium, devices } = require('playwright');
       const touch = (type, x = 500) => canvas.dispatchEvent(new PointerEvent(type, {
         pointerType: 'touch', pointerId: 7, clientX: x, clientY: 220, bubbles: true
       }));
+      const needle = __game.needles.add(0, 60, -1);
+      needle.state = 'ground';
+      needle.mesh.position.set(2, 1.62, 0);
       touch('pointerdown');
       touch('pointerup');
+      check(needle.state === 'ground', 'tap must not pick through the wall');
+      needle.mesh.position.set(0.12, 1.62, 0);
       check(state.basket === 1 && pulses.length === 1, 'short tap');
       touch('pointerdown');
       const t = controls.looks.get(7).t;
@@ -96,6 +101,8 @@ const { chromium, devices } = require('playwright');
       controls.updateHold(t + 1500);
       touch('pointerup', 60);
       check(state.basket === 4, 'swipe and joystick');
+      check(needle.state === 'ground', 'hold must not collect needles');
+      __game.needles.clear();
       state.settings.vibro = false;
       state.tool = 'shovel';
       controls.onHold();

@@ -226,10 +226,11 @@ export class Needles {
     return best;
   }
 
-  pickScreen(sx, sy, camera, w, h, radiusPx = 50) {
+  pickScreen(sx, sy, camera, w, h, radiusPx = 50, maxDistance = Infinity) {
     let best = null, bd = radiusPx * radiusPx;
     for (const n of this.list) {
       if (n.state !== 'ground' && n.state !== 'flying') continue;
+      if (n.mesh.position.distanceToSquared(camera.position) > maxDistance * maxDistance) continue;
       _proj.copy(n.mesh.position).project(camera);
       if (_proj.z > 1) continue;
       const x = (_proj.x * 0.5 + 0.5) * w, y = (-_proj.y * 0.5 + 0.5) * h;

@@ -4,7 +4,8 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { STACK } from './config.js';
 
-const PICK_R = 0.32;
+// До угла между соседними пучками с учётом разброса центров.
+const PICK_R = Math.hypot(STACK.cell / 2 + 0.07, STACK.layerH / 2);
 const SPC = STACK.straws;
 
 export function rng(seed) {
@@ -313,6 +314,7 @@ export class Haystack {
     this.burn = new Float32Array(M); // 0 — не горит, >0 — время горения
     this.vis = new Int32Array(this.MAXVIS);
     this.visCount = 0;
+    this.backing = [];
 
     this.columns = new Array(this.W * this.W).fill(null);
     this.colList = [];
@@ -441,6 +443,7 @@ export class Haystack {
     this.refillDirty = null;
     this.slot.fill(-1);
     this.visCount = 0;
+    this.backing.length = 0;
     this.falling.clear();
     this.burning.clear();
     this.fire = null;
@@ -530,6 +533,7 @@ export class Haystack {
     this.straws[id] -= t;
     this.strawsLeft -= t;
     this.refillDirty?.add(this.col[id]);
+    if (this.slot[id] < 0) this.cullDirty = true;
     if (this.straws[id] === 0) {
       this.removeChunk(id);
       this.coreT = 0; // после сбора обновляем срез уже в ближайшем кадре
@@ -603,14 +607,16 @@ export class Haystack {
     const o = ray.origin, d = ray.direction;
     let best = -1, bestT = Infinity;
     const r2 = PICK_R * PICK_R;
-    for (let s = 0; s < this.visCount; s++) {
-      const i = this.vis[s];
+    const count = this.visCount + this.backing.length;
+    for (let s = 0; s < count; s++) {
+      const i = s < this.visCount ? this.vis[s] : this.backing[s - this.visCount];
+      if (!this.alive[i]) continue;
       const lx = this.x[i] - o.x, ly = this.y[i] - o.y, lz = this.z[i] - o.z;
       const t = lx * d.x + ly * d.y + lz * d.z;
       if (t < 0) continue;
       const d2 = lx * lx + ly * ly + lz * lz - t * t;
       if (d2 > r2) continue;
-      const th = t - Math.sqrt(r2 - d2);
+      const th = Math.max(0, t - Math.sqrt(r2 - d2));
       if (th < bestT) { bestT = th; best = i; }
     }
     return best < 0 ? null : { id: best, t: bestT };
@@ -798,7 +804,9 @@ export class Haystack {
       }
     }
     // Под открытой поверхностью рисуем ещё один слой упрощённых пучков.
-    // Он заполняет щели, но не попадает в vis, луч прицела и область действия вил.
+    // Луч может попасть в этот слой через щель. В область вил целиком его
+    // не включаем, чтобы не вынимать скрытое сено за сплошной стеной.
+    this.backing.length = 0;
     this.surfaceDrawn = na + nb;
     const radius = 4;
     const gx = Math.round(cx / STACK.cell), gz = Math.round(cz / STACK.cell);
@@ -817,6 +825,7 @@ export class Haystack {
         const hi = Math.min(c.firstVisible - 1, Math.floor((cy - 0.25 + dy) / STACK.layerH));
         for (let l = lo; l <= hi && nb < this.MAXVIS; l++) {
           const id = c.cells[l];
+          this.backing.push(id);
           this.chunkMatrix(id).toArray(B, nb * 16);
           _c.fromArray(this.rgb, id * 3).multiplyScalar(0.7).toArray(BC, nb * 3);
           nb++;

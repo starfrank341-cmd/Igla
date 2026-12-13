@@ -38,17 +38,25 @@ fs.mkdirSync(out, { recursive: true });
       camera.lookAt(0, 1.62, 0);
       s.update(0.1, 0, camera.position, camera);
       renderer.render(scene, camera);
+      const ray = new T.Ray(new T.Vector3(), new T.Vector3(-1,0,0));
+      let misses = 0;
+      for (let z = -2; z < 2; z += 0.025) for (let y = 0.25; y < 2.25; y += 0.05) {
+        ray.origin.set(1.6,y,z);
+        const hit = s.raycast(ray);
+        if (!hit || hit.t > 2.5 || !s.alive[hit.id]) misses++;
+      }
       const pos = s.core.geometry.attributes.position;
       const wall = s.N * s.W + s.N;
       const inner = s.colAt(-1, 0).cells[4];
-      return { shot: renderer.domElement.toDataURL(), drawn: s.lastDrawn,
+      return { misses, shot: renderer.domElement.toDataURL(), drawn: s.lastDrawn,
         backing: s.lastDrawn - s.surfaceDrawn, hidden: s.slot[inner] === -1,
         recessed: pos.getY(wall) < 0 && pos.getY(wall - 1) > 15,
         far: s.core.geometry.attributes.shellY.getX(wall) > 15 };
     });
     fs.writeFileSync(out + '/wall.png', Buffer.from(result.shot.split(',')[1], 'base64'));
     assert.deepEqual(errors, []);
-    assert.ok(result.hidden && result.backing > 0, 'render-only backing layer');
+    assert.equal(result.misses, 0, 'unreachable points on solid wall');
+    assert.ok(result.hidden && result.backing > 0, 'backing separate from surface');
     assert.ok(result.recessed && result.far, 'recessed wall and intact distant silhouette');
     console.log(result.drawn, result.backing);
   } finally { await browser.close(); }

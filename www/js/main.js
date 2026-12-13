@@ -660,8 +660,14 @@ function nearBuilding(b) { return Math.hypot(b.cx - player.pos.x, b.cz - player.
 // луч из центра экрана (белая точка-прицел)
 function aimRay() {
   ndc.set(0, 0);
+  camera.updateMatrixWorld();
   raycaster.setFromCamera(ndc, camera);
   return raycaster.ray;
+}
+
+// Игла за стогом может проецироваться прямо на прицел.
+function aimedNeedle(hayT) {
+  return needles.pickScreen(innerWidth / 2, innerHeight / 2, camera, innerWidth, innerHeight, 70, hayT + 0.35);
 }
 
 function tooFar(d) {
@@ -727,9 +733,8 @@ function interact(holding) {
     }
   }
 
-  const n = needles.pickScreen(innerWidth / 2, innerHeight / 2, camera, innerWidth, innerHeight, 70);
+  const n = holding ? null : aimedNeedle(hayT);
   if (n) {
-    if (holding) return;
     const d = player.dist3(n.mesh.position);
     if (d <= 6) needles.collect(n, player.hand); else tooFar(d);
     return;
@@ -766,7 +771,7 @@ function updateAim(dt) {
     const hay = stack.raycast(ray);
     const bh = buildings.raycast(ray);
     const hayT = hay ? hay.t : Infinity;
-    const n = needles.pickScreen(innerWidth / 2, innerHeight / 2, camera, innerWidth, innerHeight, 70);
+    const n = aimedNeedle(hayT);
     if (n) st = player.dist3(n.mesh.position) <= 6 ? 'needle' : 'far';
     else if (bh && bh.t < hayT) {
       const near = bh.v ? bh.b.vehicle.group.position.distanceTo(tmpV.set(player.pos.x, bh.b.vehicle.group.position.y, player.pos.z)) <= 4 : nearBuilding(bh.b);
@@ -854,6 +859,7 @@ function useToolOnHay(id, point) {
     }
     case 'shovel': {
       stack.visibleInSphere(point, up('shovel'), hits);
+      if (stack.slot[id] < 0) hits.unshift(id);
       fx.ring(point, up('shovel'), 0xffd27a);
       takeStraws(hits.slice(), point, up('grab') * 2);
       return;
