@@ -56,13 +56,9 @@ export function createWorld(canvas, qualityKey = 'high') {
   // земля с травяной текстурой
   const groundGeo = new THREE.CircleGeometry(260, 64);
   groundGeo.rotateX(-Math.PI / 2);
-  const groundTex = grassTexture();
-  groundTex.repeat.set(90, 90);
-  const snowTex = canvasTex(128, (g, s) => {
-    g.fillStyle = '#e0edff'; g.fillRect(0, 0, s, s);
-    g.fillStyle = '#b6d2f3';
-    for (let i = 0; i < 600; i++) g.fillRect(Math.random()*s, Math.random()*s, 2, 1);
-  });
+  const groundTex = terrainTexture('grass', 256);
+  groundTex.repeat.set(132, 132);
+  const snowTex = terrainTexture('snow', 128);
   snowTex.repeat.copy(groundTex.repeat);
   const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ map: groundTex, color: 0xb8d890 }));
   ground.receiveShadow = true;
@@ -71,9 +67,18 @@ export function createWorld(canvas, qualityKey = 'high') {
   // утоптанная площадка под стогом
   const padGeo = new THREE.CircleGeometry(21.5, 64);
   padGeo.rotateX(-Math.PI / 2);
-  const padTex = dirtTexture();
-  padTex.repeat.set(10, 10);
-  const pad = new THREE.Mesh(padGeo, new THREE.MeshLambertMaterial({ map: padTex, color: 0xd8c890, transparent: false }));
+  // Неровная кромка площадки без дополнительных вершин.
+  const pos = padGeo.attributes.position, uv = padGeo.attributes.uv;
+  for (let i = 1; i < pos.count; i++) {
+    const a = 2 * Math.PI * (i - 1) / 64;
+    const k = 1 + 0.019 * Math.sin(9*a) + 0.012 * Math.cos(17*a) + 0.009 * Math.sin(27*a);
+    const x = pos.getX(i) * k, z = pos.getZ(i) * k;
+    pos.setXYZ(i, x, 0, z);
+    uv.setXY(i, 0.5 + x/43, 0.5 - z/43);
+  }
+  const padTex = terrainTexture('dirt', 128);
+  padTex.repeat.set(19, 19);
+  const pad = new THREE.Mesh(padGeo, new THREE.MeshLambertMaterial({ map: padTex, color: 0xefdcb8, transparent: false }));
   pad.position.y = 0.012;
   pad.receiveShadow = true;
   scene.add(pad);
@@ -215,25 +220,69 @@ function canvasTex(size, draw) {
   return t;
 }
 
-function grassTexture() {
-  return canvasTex(256, (g, s) => {
-    g.fillStyle = '#5f9a3a'; g.fillRect(0, 0, s, s);
-    for (let i = 0; i < 2600; i++) {
-      const x = Math.random() * s, y = Math.random() * s;
-      g.fillStyle = `hsl(${85 + Math.random() * 30}, ${40 + Math.random() * 25}%, ${26 + Math.random() * 22}%)`;
-      g.fillRect(x, y, 1 + Math.random() * 2, 3 + Math.random() * 5);
+// Бесшовные карты рисуются один раз. Шум зациклен по обеим осям,
+// а мелкие детали на границе повторяются с противоположной стороны.
+function terrainTexture(kind, size) {
+  let seed = kind === 'grass' ? 937 : kind === 'snow' ? 726 : 572;
+  const rand = () => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296;
+  const grass = kind === 'grass', snow = kind === 'snow';
+  return canvasTex(size, (g, s) => {
+    const data = g.createImageData(s, s);
+    const base = grass ? [101, 151, 70] : snow ? [217, 232, 247] : [164, 128, 93];
+    const tone = new Float32Array(s * s);
+    for (const [n, amplitude] of [[4, 33], [8, 24], [16, 16], [32, 11], [64, 8]]) {
+      const grid = Float32Array.from({ length: n * n }, () => (rand() * 2 - 1) * amplitude);
+      for (let y = 0; y < s; y++) {
+        const v = y * n / s, row = Math.floor(v), fy = smooth(0, 1, v - row);
+        const a = row * n, b = (row + 1) % n * n;
+        for (let x = 0; x < s; x++) {
+          const u = x * n / s, l = Math.floor(u), r = (l + 1) % n, fx = smooth(0, 1, u - l);
+          const top = grid[a+l] * (1-fx) + grid[a+r] * fx;
+          const bottom = grid[b+l] * (1-fx) + grid[b+r] * fx;
+          tone[y*s+x] += top * (1-fy) + bottom * fy;
+        }
+      }
     }
-  });
-}
-
-function dirtTexture() {
-  return canvasTex(128, (g, s) => {
-    g.fillStyle = '#a8955a'; g.fillRect(0, 0, s, s);
-    for (let i = 0; i < 900; i++) {
-      g.fillStyle = `hsl(${38 + Math.random() * 12}, ${30 + Math.random() * 30}%, ${35 + Math.random() * 30}%)`;
-      const x = Math.random() * s, y = Math.random() * s;
-      if (Math.random() < 0.5) g.fillRect(x, y, 2, 2);
-      else { g.strokeStyle = g.fillStyle; g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 14, y + (Math.random() - 0.5) * 14); g.stroke(); }
+    for (let i = 0; i < tone.length; i++) {
+      const t = (tone[i] + 10 * rand() - 5) * (snow ? 0.56 : grass ? 0.66 : 0.62);
+      data.data[4*i] = base[0] + t;
+      data.data[4*i+1] = base[1] + t * (grass ? 0.85 : 1);
+      data.data[4*i+2] = base[2] + t * (snow ? 0.45 : 0.6);
+      data.data[4*i+3] = 255;
+    }
+    g.putImageData(data, 0, 0);
+    const dot = (x, y, r, color) => {
+      g.fillStyle = color;
+      g.beginPath(); g.ellipse(x, y, r, r*0.68, 0, 0, Math.PI*2); g.fill();
+    };
+    for (let i = 0; i < (grass ? 1250 : snow ? 115 : 148); i++) {
+      const x = rand()*s, y = rand()*s, length = 2 + rand()*5, angle = rand()*Math.PI*2;
+      const stone = rand() < 0.48, shade = rand();
+      for (let dx = -s; dx <= s; dx += s) for (let dy = -s; dy <= s; dy += s) {
+        if (x+dx < -10 || x+dx > s+10 || y+dy < -10 || y+dy > s+10) continue;
+        g.save(); g.translate(x+dx, y+dy);
+        if (snow) {
+          dot(0, 0, length*0.24, '#ffffffc0');
+        } else if (grass) {
+          g.rotate(angle);
+          for (let k = -1; k <= 1; k++) {
+            g.rotate(0.55);
+            g.fillStyle = k === 0 ? '#3d662ca6' : shade < 0.6 ? '#b7d85b88' : '#47743299';
+            g.beginPath(); g.moveTo(-1, 0); g.lineTo(k, -length); g.lineTo(1, 0); g.fill();
+          }
+        } else if (stone) {
+          const r = length * 0.36;
+          dot(0, r*0.4, r*1.1, '#57341e88');
+          dot(0, 0, r, shade > 0.5 ? '#b59876' : '#927459');
+          dot(-r*0.16, -r*0.3, r*0.68, '#ffdda577');
+        } else {
+          g.rotate(angle);
+          g.fillStyle = '#64422566'; g.fillRect(0, 0.5, length, 1);
+          g.fillStyle = shade > 0.5 ? '#f5cb6bbd' : '#e5b157aa';
+          g.fillRect(0, 0, length, 0.85);
+        }
+        g.restore();
+      }
     }
   });
 }
